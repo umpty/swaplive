@@ -111,7 +111,7 @@ Only these words work over ssh; anything else is refused and no shell is started
 
 ## Measured
 
-In a container with 1 CPU and 2 GB (`tests/lab`, Debian 13): 50 pushes in a row under a constant stream of requests with slow answers and one of uploads lost no request. Going back took 0.5 s. The server process used 9 MB. A request through the proxy took 0.65 ms, and 0.30 ms straight to the application, on the loopback of that container.
+In a container with 1 CPU and 2 GB (`tests/lab`, Debian 13): 50 pushes in a row under a constant stream of requests with slow answers and one of uploads lost no request. Going back took 0.5 s. The server process used 9 MB after the start and 29 MB after those 50 pushes (the figure of systemd, page cache included). A request through the proxy took 0.65 ms, and 0.30 ms straight to the application, on the loopback of that container.
 
 ## What it does not do
 
