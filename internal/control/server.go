@@ -154,9 +154,9 @@ func watch(reader *bufio.Reader, session *session, cancel context.CancelFunc, fi
 		}
 
 		var answer Go
-		if json.Unmarshal(line, &answer) == nil && answer.Go {
+		if json.Unmarshal(line, &answer) == nil {
 			select {
-			case session.goes <- true:
+			case session.goes <- answer.Go:
 			default:
 			}
 		}

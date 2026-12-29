@@ -30,6 +30,7 @@ const (
 	maxHeader         = 1 << 20
 	firstSocket       = 3
 	maxErrors         = 3
+	watchEvery        = 5 * time.Second
 	modeSocketDir     = 0o750
 	fdsPerBase        = 1
 )
@@ -109,6 +110,7 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 	})
 
 	go engine.Reconcile(ctx)
+	go engine.Watch(ctx, watchEvery)
 
 	var result error
 

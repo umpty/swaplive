@@ -3,10 +3,12 @@ package runner_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +26,19 @@ type stubs struct {
 	run runner.Systemd
 }
 
+// A program that is written and started at once fails with "text file busy" when another test forks in between,
+// because the child holds the open file until it executes. No fork can happen while the lock of the runtime is held.
+func writeProgram(path, script string) error {
+	syscall.ForkLock.Lock()
+	defer syscall.ForkLock.Unlock()
+
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil { //nolint:gosec // a stub that has to be executable
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	return nil
+}
+
 func newStubs(t *testing.T, scripts map[string]string) *stubs {
 	t.Helper()
 
@@ -38,7 +53,7 @@ func newStubs(t *testing.T, scripts map[string]string) *stubs {
 
 	for name, body := range defaults {
 		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + log + "'\n" + body + "\n"
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil { //nolint:gosec // a test that makes its own files in its own directory
+		if err := writeProgram(filepath.Join(dir, name), script); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,14 +89,14 @@ func TestStartRunsAsTheAppUserWithHardening(t *testing.T) {
 	for _, want := range []string{
 		"--unit=swaplive-shop.3", "--collect", "--property=User=sl-shop", "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
 		"--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=ReadWritePaths=/var/lib/swaplive/apps/shop/data",
-		"--property=Environment=PORT=4000", "--property=Restart=on-failure", "-- /usr/local/bin/swaplive run --env /var/lib/swaplive/apps/shop/releases/3/env.json -- ./app",
+		"--property=Environment=PORT=4000", "--property=Restart=always", "--property=StartLimitIntervalSec=0", "--expand-environment=no", "-- /usr/local/bin/swaplive run --env /var/lib/swaplive/apps/shop/releases/3/env.json -- ./app",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the start command lacks %q:\n%s", want, got)
 		}
 	}
 
-	for _, banned := range []string{"MemoryMax", "--wait", "SECRET"} {
+	for _, banned := range []string{"MemoryMax", "--wait", "SECRET", "InaccessiblePaths"} {
 		if strings.Contains(got, banned) {
 			t.Errorf("a running release must not get %q:\n%s", banned, got)
 		}
@@ -95,12 +110,15 @@ func TestBuildIsLimitedAndTheRunningReleaseIsNot(t *testing.T) {
 
 	var out strings.Builder
 
-	if err := s.run.Build(context.Background(), job(), &out); err != nil {
+	hidden := job()
+	hidden.Hidden = []string{"/var/lib/swaplive/apps/shop/releases/2/env.json"}
+
+	if err := s.run.Build(context.Background(), hidden, &out); err != nil {
 		t.Fatal(err)
 	}
 
 	got := s.logged(t)
-	for _, want := range []string{"--wait", "--pipe", "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=600"} {
+	for _, want := range []string{"--wait", "--pipe", "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=600", "--property=InaccessiblePaths=-/var/lib/swaplive/apps/shop/releases/2/env.json"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the build command lacks %q:\n%s", want, got)
 		}

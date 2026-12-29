@@ -43,6 +43,8 @@ type Request struct {
 	Hint    string   `json:"hint,omitempty"`
 	Anyway  bool     `json:"anyway,omitempty"`
 	JSON    bool     `json:"json,omitempty"`
+	Delete  bool     `json:"delete,omitempty"`
+	Remote  bool     `json:"remote,omitempty"`
 	Tar     bool     `json:"tar,omitempty"`
 }
 

@@ -30,6 +30,11 @@ func dial(socket string) (net.Conn, error) {
 
 // Call sends a request and prints the answer: lines for people to stderr, results to stdout. It returns the exit code.
 func Call(socket string, request Request, tar io.Reader, stdout, stderr io.Writer) (int, error) { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
+	return CallConfirm(socket, request, tar, stdout, stderr, nil)
+}
+
+// CallConfirm is Call, and asks confirm before it gives the go for the switch. A nil confirm always says yes.
+func CallConfirm(socket string, request Request, tar io.Reader, stdout, stderr io.Writer, confirm func() bool) (int, error) { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
 	conn, err := dial(socket)
 	if err != nil {
 		return 1, fmt.Errorf("cannot reach the swaplive server at %s: %w", socket, err)
@@ -52,7 +57,7 @@ func Call(socket string, request Request, tar io.Reader, stdout, stderr io.Write
 		}
 	}
 
-	return listen(conn, stdout, stderr)
+	return listen(conn, stdout, stderr, confirm)
 }
 
 func upload(conn net.Conn, tar io.Reader) error {
@@ -65,7 +70,7 @@ func upload(conn net.Conn, tar io.Reader) error {
 	return chunks.end()
 }
 
-func listen(conn net.Conn, stdout, stderr io.Writer) (int, error) {
+func listen(conn net.Conn, stdout, stderr io.Writer, confirm func() bool) (int, error) {
 	reader := bufio.NewReaderSize(conn, headerMax)
 
 	for {
@@ -85,7 +90,7 @@ func listen(conn net.Conn, stdout, stderr io.Writer) (int, error) {
 		case EventOut:
 			text.Print(stdout, event.S)
 		case EventReady:
-			answer := ignore.Val(json.Marshal(Go{Go: true}))
+			answer := ignore.Val(json.Marshal(Go{Go: confirm == nil || confirm()}))
 			_ = ignore.Val(conn.Write(append(answer, '\n')))
 		case EventDone:
 			if event.S != "" {
@@ -107,7 +112,7 @@ func afterBrokenUpload(conn net.Conn, cause error, stdout, stderr io.Writer) (in
 		text.Printf(stderr, "swaplive: %v\n", cause)
 	}
 
-	if code, err := listen(conn, stdout, stderr); err == nil {
+	if code, err := listen(conn, stdout, stderr, nil); err == nil {
 		return max(code, 1), nil
 	}
 

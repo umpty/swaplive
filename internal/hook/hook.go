@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"strings"
+	"time"
 
 	"github.com/umpty/swaplive/internal/control"
 	"github.com/umpty/swaplive/internal/text"
@@ -29,6 +30,8 @@ type Options struct {
 	Branch string
 	App    string
 	GitDir string
+	// Listening says whether the person who pushed is still there. Nil asks the process that runs the hook.
+	Listening func() bool
 }
 
 // Run reads the updates git offers on stdin and deploys the one for the branch. It returns the exit code.
@@ -80,7 +83,7 @@ func update(options Options, newRev, ref string, stdout, stderr io.Writer, geten
 		Hint: control.Hint(account, getenv), Tar: true,
 	}
 
-	code, err := control.Call(options.Socket, request, archive, stdout, stderr)
+	code, err := control.CallConfirm(options.Socket, request, archive, stdout, stderr, options.confirm(stderr, getenv))
 	if err != nil {
 		text.Printf(stderr, "swaplive: %v\n", err)
 
@@ -152,4 +155,66 @@ func (a *archive) Read(p []byte) (int, error) {
 	}
 
 	return n, err //nolint:wrapcheck // io.EOF has to stay as it is
+}
+
+const pause = 300 * time.Millisecond
+
+// confirm writes a line to the pusher and then looks whether git, which relays it, is still there.
+// When the connection is gone git ends on that write, and the hook has lost its parent.
+func (o *Options) confirm(stderr io.Writer, getenv func(string) string) func() bool {
+	parent := os.Getppid()
+
+	return func() bool {
+		text.Println(stderr, "all checks passed, switching now")
+		time.Sleep(pause)
+
+		if o.Listening != nil {
+			return o.Listening()
+		}
+
+		return connectionAlive(getenv) && os.Getppid() == parent
+	}
+}
+
+const (
+	sshFields  = 4
+	minColumns = 2
+)
+
+// connectionAlive asks the kernel whether the ssh connection of the pusher is still established.
+// When it cannot tell (no SSH_CONNECTION, no ss) it says yes: only a connection that is seen to be gone stops a push.
+func connectionAlive(getenv func(string) string) bool {
+	fields := strings.Fields(getenv("SSH_CONNECTION"))
+	if len(fields) != sshFields {
+		return true
+	}
+
+	out, err := exec.CommandContext(context.Background(), "ss", "-H", "-t", "-n", "state", "established").Output()
+	if err != nil {
+		return true
+	}
+
+	return hasConnection(string(out), fields)
+}
+
+func endpoint(ip, port string) string {
+	if strings.Contains(ip, ":") {
+		return "[" + ip + "]:" + port
+	}
+
+	return ip + ":" + port
+}
+
+// hasConnection looks for the connection of SSH_CONNECTION (client address and port, server address and port) in the output of ss.
+func hasConnection(output string, fields []string) bool {
+	local, peer := endpoint(fields[2], fields[3]), endpoint(fields[0], fields[1])
+
+	for line := range strings.SplitSeq(output, "\n") {
+		columns := strings.Fields(line)
+		if len(columns) >= minColumns && columns[len(columns)-2] == local && columns[len(columns)-1] == peer {
+			return true
+		}
+	}
+
+	return false
 }

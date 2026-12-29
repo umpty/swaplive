@@ -19,3 +19,11 @@ func PlaceProgramFor(o *Options) error { return placeProgram(o) }
 func SaveConfigFor(o *Options) error { return saveConfig(o) }
 
 func LayoutFor(o *Options) error { return layout(o, account{os.Getuid(), os.Getgid()}) }
+
+func CheckPortsFor(o *Options, held []string, holder func(string) string) error {
+	return checkPorts(o, held, holder)
+}
+
+func HolderOf(output string) string { return holderIn(output) }
+
+func PreCheckFor(o *Options) error { return preCheck(o) }

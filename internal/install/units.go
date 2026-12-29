@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/text"
 )
 
@@ -99,10 +101,8 @@ func writeUnits(options *Options) (bool, error) {
 }
 
 func start(ctx context.Context, options *Options, socketChanged bool) error { //nolint:revive // it names the one question the caller answers
-	steps := [][]string{
-		{"daemon-reload"},
-		{"enable", socketName, "swaplive.service"},
-	}
+	wasEnabled := exec.CommandContext(ctx, "systemctl", "is-enabled", "--quiet", socketName).Run() == nil
+	steps := [][]string{{"daemon-reload"}}
 
 	if socketChanged {
 		steps = append(steps, []string{"restart", socketName})
@@ -110,11 +110,17 @@ func start(ctx context.Context, options *Options, socketChanged bool) error { //
 		steps = append(steps, []string{"start", socketName})
 	}
 
-	steps = append(steps, []string{"restart", "swaplive.service"})
+	steps = append(steps, []string{"restart", "swaplive.service"}, []string{"enable", socketName, "swaplive.service"})
 
 	for _, step := range steps {
 		if err := execute(ctx, "systemctl", step...); err != nil {
-			return err
+			if wasEnabled {
+				return err
+			}
+
+			ignore.Err(execute(context.WithoutCancel(ctx), "systemctl", "disable", socketName, "swaplive.service"))
+
+			return fmt.Errorf("%w: nothing is left enabled, so the next start of the machine is not changed", err)
 		}
 	}
 

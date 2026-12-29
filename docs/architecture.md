@@ -20,7 +20,7 @@ git push -> git receive-pack -> pre-receive hook -----+--> control socket --> se
 | `sshcmd` | The list of allowed words, refusing everything else |
 | `hook` | Sends the pushed commit to the server and relays its answer |
 | `control` | The protocol on the socket, the server, the client |
-| `deploy` | Build, trial, switch, back, settings, apps, recovery |
+| `deploy` | Build, trial, switch, back, settings, apps, recovery, reviving a lost release |
 | `runner` | What the system does: units, users, logs (systemd, and a plain one for tests) |
 | `proxy` | Routes by host name, switches in one step, counts what is still running |
 | `state` | Apps, releases, settings, atomic writes, the reserve for a full disk |
@@ -39,6 +39,7 @@ Everything lives below `/var/lib/swaplive` (mode 0711, root).
 | `config.json` | What `install` was told: ship user, ports, certificate authority |
 | `apps/<app>/app.json` | The app: user, domains, branch, next release number, the live instance. Written atomically (temporary file, sync, rename, sync of the directory) |
 | `apps/<app>/settings.json` | Current settings, root only (0600) |
+| `apps/<app>/seen.json` | Every value that was ever a setting, root only (0600), so that `logs` and push output can hide them |
 | `apps/<app>/releases/<n>/` | `meta.json`, `env.json` (the settings of that release, readable by the app user only), `src/` |
 | `apps/<app>/data`, `home` | Kept across releases, owned by the app user |
 | `repos/<app>.git` | The bare repository that receives pushes |
@@ -49,11 +50,11 @@ Every directory and file swaplive made carries a marker (`.swaplive`, or `# plac
 
 ## Flows
 
-Push: the hook sends `git archive` of the pushed commit over the control socket in frames. The server unpacks it into a new release directory with `os.Root`, runs the build as the app user in a transient unit with a memory limit, runs the migration step if there is one (and marks the release), starts the new release on a free port next to the old one, asks `GET <check>` until it has answered 2xx three times, tells the hook it is ready and waits for its go, writes `app.json` (the commit point), switches the proxy in one step and drains the old release in the background. Any failure before the commit point stops the units and removes the release directory.
+Push: the hook sends `git archive` of the pushed commit over the control socket in frames. The server unpacks it into a new release directory with `os.Root`, runs the build as the app user in a transient unit with a memory limit, runs the migration step if there is one (and marks the release), starts the new release on a free port next to the old one, asks `GET <check>` until it has answered 2xx three times, tells the hook it is ready and waits for its go, writes `app.json` (the commit point; before it, the hook looks whether the ssh connection of the pusher still exists, and no go is given when it is gone), switches the proxy in one step and drains the old release in the background. Any failure before the commit point stops the units and removes the release directory.
 
 Back: the same from "start", for an old release that is still on disk. The write of `app.json` may free the reserve when the disk is full.
 
-Start of the server: it attaches the proxy to the units that run, then removes what an interrupted change left (releases that were never finished, units that belong to no release) and starts the live release again when its unit is gone, as after a reboot.
+An application that stops is started again by systemd (`Restart=always`) and by a loop in the server that tries again with growing pauses (5 s up to 5 minutes) and keeps the proxy from sending visitors to a dead port. Start of the server: it attaches the proxy to the units that run, then removes what an interrupted change left (releases that were never finished, units that belong to no release) and starts the live release again when its unit is gone, as after a reboot.
 
 ## Threats
 

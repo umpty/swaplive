@@ -165,7 +165,7 @@ func (c *change) settingsRelease(live *state.Release, subject string, next map[s
 }
 
 func (c *change) hideValues(sets ...map[string]string) {
-	var values []string
+	values := c.e.secretValues(c.app.Name)
 
 	for _, set := range sets {
 		for _, value := range set {

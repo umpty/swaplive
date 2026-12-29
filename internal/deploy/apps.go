@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -42,7 +43,7 @@ func (e *Engine) checkDomains(name string, domains []string) error {
 		return failf("an app needs at least one domain, as in: apps add %s shop.example.com", name)
 	}
 
-	apps, err := e.Store.Apps()
+	apps, err := e.appsOf()
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
 	}
@@ -180,7 +181,7 @@ func (e *Engine) giveToShip(dir string) error {
 }
 
 // RemoveApp stops an app and removes what swaplive placed for it. The second name must be the same.
-func (e *Engine) RemoveApp(ctx context.Context, name, again string, rep Reporter) error {
+func (e *Engine) RemoveApp(ctx context.Context, name, again string, rep Reporter, deleteData bool) error { //nolint:revive // it names the one question the caller answers
 	app, err := e.Store.App(name)
 	if err != nil {
 		return fmt.Errorf("%w", err)
@@ -202,6 +203,15 @@ func (e *Engine) RemoveApp(ctx context.Context, name, again string, rep Reporter
 	units := ignore.Val(e.Run.Units(ctx, "swaplive-"+name+"."))
 	for _, unit := range units {
 		ignore.Err(e.Run.Stop(ctx, unit))
+	}
+
+	if !deleteData {
+		kept, keepErr := e.keepData(name)
+		if keepErr != nil {
+			return failf("the data of %s could not be kept (%v), nothing was removed. Say delete-data to remove it with the app", name, keepErr)
+		}
+
+		rep.Say("the data is kept in " + kept)
 	}
 
 	if err := e.Store.RemoveApp(name); err != nil {
@@ -230,27 +240,52 @@ func (e *Engine) removeRepo(name string) {
 	ignore.Err(os.RemoveAll(dir))
 }
 
-// ListApps lists the apps with their domains and live release.
+// ListApps lists the apps with their domains and what runs now. A damaged app is named, not hidden.
 func (e *Engine) ListApps() (string, error) {
 	apps, err := e.Store.Apps()
-	if err != nil {
+
+	var damaged *state.DamagedError
+	if err != nil && !errors.As(err, &damaged) {
 		return "", fmt.Errorf("list apps: %w", err)
 	}
 
 	var b strings.Builder
 
-	for _, app := range apps { //nolint:gocritic // the records are small and only read
+	for i := range apps {
+		app := &apps[i]
 		live := "-"
+
 		if app.Live.N > 0 {
 			live = fmt.Sprintf("release %d", app.Live.N)
+			if !e.Run.Active(context.Background(), app.Live.Unit) {
+				live += " (not running)"
+			}
 		}
 
-		text.Printf(&b, "%-24s  %-12s  %s\n", app.Name, live, strings.Join(app.Domains, ","))
+		text.Printf(&b, "%-24s  %-24s  %s\n", app.Name, live, strings.Join(app.Domains, ","))
 	}
 
-	if len(apps) == 0 {
+	if damaged != nil {
+		text.Printf(&b, "damaged, left alone: %s\n", text.Clean(strings.Join(damaged.Reasons, "; ")))
+	}
+
+	if b.Len() == 0 {
 		return "no apps yet\n", nil
 	}
 
 	return b.String(), nil
+}
+
+func (e *Engine) keepData(name string) (string, error) {
+	dir := filepath.Join(e.Store.Root(), "removed")
+	if err := os.MkdirAll(dir, repoDirMode); err != nil {
+		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+
+	target := filepath.Join(dir, fmt.Sprintf("%s-%d", name, time.Now().Unix()))
+	if err := os.Rename(e.Store.DataDir(name), target); err != nil {
+		return "", fmt.Errorf("move the data: %w", err)
+	}
+
+	return target, nil
 }

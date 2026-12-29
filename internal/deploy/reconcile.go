@@ -13,7 +13,7 @@ import (
 
 // Attach sends requests to the releases that already run, before anything else is done. It is quick and starts nothing.
 func (e *Engine) Attach(ctx context.Context) {
-	apps, err := e.Store.Apps()
+	apps, err := e.appsOf()
 	if err != nil {
 		e.Logf("list apps: %v", err)
 
@@ -32,7 +32,7 @@ func (e *Engine) Attach(ctx context.Context) {
 // Reconcile brings the server in line with what is on disk after a start: it clears
 // what an interrupted change left behind and runs the live release of every app.
 func (e *Engine) Reconcile(ctx context.Context) {
-	apps, err := e.Store.Apps()
+	apps, err := e.appsOf()
 	if err != nil {
 		e.Logf("list apps: %v", err)
 
@@ -80,7 +80,7 @@ func (e *Engine) recoverApp(ctx context.Context, name string) error {
 }
 
 func (e *Engine) clearInterrupted(app *state.App) {
-	releases, err := e.Store.Releases(app.Name)
+	releases, err := e.releasesOf(app.Name)
 	if err != nil {
 		e.Logf("%s: list releases: %v", app.Name, err)
 
@@ -171,3 +171,85 @@ type discard struct{}
 
 func (discard) Say(string)    {}
 func (discard) Confirm() bool { return true }
+
+type backoff struct {
+	next  time.Time
+	delay time.Duration
+}
+
+const (
+	firstDelay = 5 * time.Second
+	maxDelay   = 5 * time.Minute
+	growth     = 2
+)
+
+// Revive starts a live release again that is no longer running, with growing pauses between tries.
+// While it is down visitors get "not running", never the port of something else.
+func (e *Engine) Revive(ctx context.Context) {
+	apps, err := e.appsOf()
+	if err != nil {
+		e.Logf("list apps: %v", err)
+	}
+
+	for i := range apps {
+		app := &apps[i]
+		if app.Live.N == 0 || e.Run.Active(ctx, app.Live.Unit) {
+			e.forget(app.Name)
+
+			continue
+		}
+
+		e.reviveOne(ctx, app)
+	}
+}
+
+func (e *Engine) forget(name string) {
+	e.mu.Lock()
+	delete(e.retry, name)
+	e.mu.Unlock()
+}
+
+func (e *Engine) reviveOne(ctx context.Context, app *state.App) {
+	e.mu.Lock()
+	wait := e.retry[app.Name]
+	e.mu.Unlock()
+
+	if wait != nil && time.Now().Before(wait.next) {
+		return
+	}
+
+	e.Router.Switch(app.Name, 0)
+
+	if err := e.recoverApp(ctx, app.Name); err == nil && e.Run.Active(ctx, ignore.Val(e.Store.App(app.Name)).Live.Unit) {
+		e.forget(app.Name)
+
+		return
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	if wait == nil {
+		wait = &backoff{delay: firstDelay / growth}
+	}
+
+	wait.delay = min(wait.delay*growth, maxDelay)
+	wait.next = time.Now().Add(wait.delay)
+	e.retry[app.Name] = wait
+	e.Logf("%s: release %d is not running, the next try is in %s", app.Name, app.Live.N, wait.delay)
+}
+
+// Watch calls Revive until ctx ends.
+func (e *Engine) Watch(ctx context.Context, every time.Duration) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.Revive(ctx)
+		}
+	}
+}

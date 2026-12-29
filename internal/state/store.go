@@ -10,7 +10,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/umpty/swaplive/internal/ignore"
 )
 
 // Release states.
@@ -56,15 +59,17 @@ type Instance struct {
 
 // App is one application on the server.
 type App struct {
-	Name    string    `json:"name"`
-	User    string    `json:"user"`
-	UID     int       `json:"uid"`
-	GID     int       `json:"gid"`
-	Domains []string  `json:"domains"`
-	Branch  string    `json:"branch"`
-	Next    int       `json:"next"`
-	Live    Instance  `json:"live"`
-	Created time.Time `json:"created"`
+	Name    string   `json:"name"`
+	User    string   `json:"user"`
+	UID     int      `json:"uid"`
+	GID     int      `json:"gid"`
+	Domains []string `json:"domains"`
+	Branch  string   `json:"branch"`
+	Next    int      `json:"next"`
+	Live    Instance `json:"live"`
+	// Migrated is the newest release whose migration step ran, also when that release was refused.
+	Migrated int       `json:"migrated"`
+	Created  time.Time `json:"created"`
 }
 
 // Store is the directory tree below one root.
@@ -226,7 +231,10 @@ func (s *Store) Apps() ([]App, error) {
 		return nil, fmt.Errorf("list apps: %w", err)
 	}
 
-	var apps []App
+	var (
+		apps    []App
+		damaged DamagedError
+	)
 
 	for _, entry := range entries {
 		app, err := s.App(entry.Name())
@@ -235,14 +243,37 @@ func (s *Store) Apps() ([]App, error) {
 		}
 
 		if err != nil {
-			return nil, err
+			damaged.add(entry.Name(), err)
+
+			continue
 		}
 
 		apps = append(apps, app)
 	}
 
-	return apps, nil
+	return apps, damaged.orNil()
 }
+
+// DamagedError names what could not be read, while the rest could.
+type DamagedError struct {
+	Names   []string
+	Reasons []string
+}
+
+func (d *DamagedError) add(name string, err error) {
+	d.Names = append(d.Names, name)
+	d.Reasons = append(d.Reasons, name+": "+err.Error())
+}
+
+func (d *DamagedError) orNil() error {
+	if len(d.Names) == 0 {
+		return nil
+	}
+
+	return d
+}
+
+func (d *DamagedError) Error() string { return "damaged: " + strings.Join(d.Reasons, "; ") }
 
 // SaveApp writes the state of an app. An emergency write may use the reserve of a full disk.
 func (s *Store) SaveApp(app *App, emergency bool) error {
@@ -330,7 +361,10 @@ func (s *Store) Releases(app string) ([]Release, error) {
 		return nil, fmt.Errorf("list releases of %s: %w", app, err)
 	}
 
-	var releases []Release
+	var (
+		releases []Release
+		damaged  DamagedError
+	)
 
 	for _, entry := range entries {
 		n, err := strconv.Atoi(entry.Name())
@@ -344,7 +378,9 @@ func (s *Store) Releases(app string) ([]Release, error) {
 		}
 
 		if err != nil {
-			return nil, err
+			damaged.add(app+" release "+entry.Name(), err)
+
+			continue
 		}
 
 		releases = append(releases, release)
@@ -352,7 +388,7 @@ func (s *Store) Releases(app string) ([]Release, error) {
 
 	slices.SortFunc(releases, func(a, b Release) int { return a.N - b.N })
 
-	return releases, nil
+	return releases, damaged.orNil()
 }
 
 // RemoveRelease deletes a release. Nothing is removed unless swaplive marked the directory.
@@ -387,6 +423,10 @@ func (s *Store) Settings(app string) (map[string]string, error) {
 
 // SaveSettings replaces the current settings of an app.
 func (s *Store) SaveSettings(app string, values map[string]string) error {
+	if err := s.RememberSecrets(app, values); err != nil {
+		return err
+	}
+
 	return s.writeJSON(filepath.Join(s.AppDir(app), settings), values, filePerm, false)
 }
 
@@ -397,10 +437,36 @@ func (s *Store) WriteEnv(app string, n int, values map[string]string) error {
 		return err
 	}
 
+	if err := s.RememberSecrets(app, values); err != nil {
+		return err
+	}
+
 	path := s.EnvPath(app, n)
 	if err := s.writeJSON(path, values, secretPerm, false); err != nil {
 		return err
 	}
 
 	return s.chown(path, state.UID, state.GID)
+}
+
+// RememberSecrets adds values to the list of every value that was ever a setting of the app.
+func (s *Store) RememberSecrets(app string, values map[string]string) error {
+	seen := s.SeenSecrets(app)
+
+	for _, value := range values {
+		if value != "" && !slices.Contains(seen, value) {
+			seen = append(seen, value)
+		}
+	}
+
+	return s.writeJSON(filepath.Join(s.AppDir(app), "seen.json"), seen, filePerm, false)
+}
+
+// SeenSecrets lists every value that was ever a setting of the app.
+func (s *Store) SeenSecrets(app string) []string {
+	var seen []string
+
+	ignore.Err(readJSON(filepath.Join(s.AppDir(app), "seen.json"), &seen))
+
+	return seen
 }

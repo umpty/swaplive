@@ -19,7 +19,7 @@ const Usage = `releases APP [--json]
 back APP [N] [anyway]
 logs APP [N]
 env APP list | set KEY | unset KEY
-apps [list | add APP DOMAIN... | remove APP APP]
+apps [list | add APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
 git push to APP`
 
 // ErrRefused is wrapped by every refusal.
@@ -159,8 +159,27 @@ func apps(args []string) (control.Request, error) {
 	case len(args) == 0 || len(args) == 1 && args[0] == subList:
 	case len(args) >= 3 && args[0] == "add":
 		request.Sub, request.App, request.Domains = "add", args[1], args[2:]
-	case len(args) == 3 && args[0] == "remove":
-		request.Sub, request.App, request.Key = "remove", args[1], args[2]
+	case len(args) >= minRemove && args[0] == "remove":
+		return removal(args)
+	default:
+		return request, refuse()
+	}
+
+	return request, nil
+}
+
+const (
+	minRemove = 3
+	maxRemove = 4
+)
+
+func removal(args []string) (control.Request, error) {
+	request := control.Request{Cmd: control.CmdApps, Sub: "remove", App: args[1], Key: args[2]}
+
+	switch {
+	case len(args) == minRemove:
+	case len(args) == maxRemove && args[3] == "delete-data":
+		request.Delete = true
 	default:
 		return request, refuse()
 	}

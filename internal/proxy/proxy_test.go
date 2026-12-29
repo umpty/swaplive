@@ -54,7 +54,7 @@ func TestRouterAnswersByHostAndCountsNothingForUnknownOnes(t *testing.T) {
 
 	for _, host := range []string{shopHost, "SHOP.test:8080", "www.shop.test."} {
 		code, body, _ := get(router, host)
-		if code != http.StatusOK || !strings.Contains(body, "host="+host) || !strings.Contains(body, "path=/x?y=1") {
+		if code != http.StatusOK || !strings.Contains(body, "host="+host) || !strings.Contains(body, "path=/x?y=1") || !strings.Contains(body, "for=192.0.2.1") {
 			t.Errorf("%s: %d %q", host, code, body)
 		}
 	}
