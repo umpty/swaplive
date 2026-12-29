@@ -68,12 +68,14 @@ git push live main
 | `drain` | 30 | The longest time in seconds that the old version gets to finish its requests, downloads, uploads and websockets. New visitors never wait for it |
 | `build_timeout` | 600 | Seconds the build may run |
 | `build_memory` | `1G` | Memory limit of the build. The running version has none |
+| `build_env` | none | Names of settings that the build may see, as in `["NPM_TOKEN"]`. It sees no other |
+| `keep` | 5 | How many finished releases stay on disk. Every `env set` makes one |
 
-The application finds its settings in the environment, a directory that stays across releases in `$DATA_DIR`, and its release number in `$SWAPLIVE_RELEASE`. Write files that have to survive to `$DATA_DIR`: the directory with the code is new for every release, so a database or counter next to the code starts again after the next push. The `start` command runs through `sh -c`, so `$NAME` and `${NAME}` in it are expanded by the shell, with the settings. The build gets no settings: the settings of a release are written after the build, and the build cannot see those of other releases, `settings.json` or `$DATA_DIR`.
+The application finds its settings in the environment, a directory that stays across releases in `$DATA_DIR`, and its release number in `$SWAPLIVE_RELEASE`. Write files that have to survive to `$DATA_DIR`: the directory with the code is new for every release, so a database or counter next to the code starts again after the next push. The `start` command runs through `sh -c`, so `$NAME` and `${NAME}` in it are expanded by the shell, with the settings. The build gets no settings except those named in `build_env`: the settings of a release are written after the build, and the build cannot see those of other releases, `settings.json` or `$DATA_DIR`.
 
 An application that stops or is lost is started again, with growing pauses; `releases` and `apps` say "not running" while it is down, and visitors get a 503 meanwhile. When it does not come back, `back APP N` with the live number starts it again.
 
-Only the last five releases are kept, and every `env set` makes one.
+The newest `keep` releases are kept (five unless `ship.toml` says another number).
 
 ### Commands
 
@@ -81,17 +83,22 @@ Over ssh as `ship`, and as root on the server without the `ssh ship@host`:
 
 ```sh
 ssh ship@203.0.113.7 releases shop            # add --json for programs
+ssh ship@203.0.113.7 status shop              # what is live, and whether the last push was seen to its end
 ssh ship@203.0.113.7 back shop                # the release before the live one
 ssh ship@203.0.113.7 back shop 12             # a release by number, also a newer one
 ssh ship@203.0.113.7 logs shop 200
 printf %s "$SECRET" | ssh ship@203.0.113.7 env shop set DB_PASSWORD
 ssh ship@203.0.113.7 env shop list            # names, never values
 ssh ship@203.0.113.7 env shop unset DB_PASSWORD
+swaplive apps domain shop shop.example.com www.shop.example.com   # change the names, no restart
+swaplive keys add --key /root/other.pub --app shop   # a key that belongs to one application
+swaplive keys add --key /root/other.pub --all        # a key that may do everything
+swaplive uninstall --yes                      # without --yes it lists what it would remove
 swaplive apps remove shop shop                # the name twice; a copy of the data stays in /var/lib/swaplive/removed
 swaplive apps remove shop shop delete-data    # and the data with it
 ```
 
-Only these words work over ssh; anything else is refused and no shell is started. Every key that may push can run these; adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
+Only these words work over ssh; anything else is refused and no shell is started. The key that `install` was given may run all of these; a key added with `keys add --app NAME` runs them for that application only. adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
 
 ### Settings belong to a release
 
@@ -114,7 +121,7 @@ Only these words work over ssh; anything else is refused and no shell is started
 
 - Applications run as a user of their own (`sl-<app>`), with `NoNewPrivileges`, a private `/tmp`, a read only system and write access to their own directories only. One application cannot read the files or settings of another.
 - Secrets are never in the repository, in a unit, in the process list or in the output: values of settings are replaced by `***` in build output, in what a failed start wrote and in `logs`. Only the exact value is recognised, and only values of four or more characters.
-- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS. `--acme-ca URL` and `--acme-root FILE` point it at another authority. The tests use a local one (Pebble) only.
+- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS, but only for a name that has a certificate. `swaplive apps` shows for each name whether the certificate is ok or failing, and why. After a failure the authority is not asked again for that name for 15 minutes, then 30, doubling up to a day; the pause survives a restart. `--acme-ca URL` and `--acme-root FILE` point it at another authority. The tests use a local one (Pebble) only.
 
 ## Measured
 
@@ -122,7 +129,7 @@ In a container with 1 CPU and 2 GB (`tests/lab`, Debian 13): 50 pushes in a row 
 
 ## What it does not do
 
-Databases, several servers, containers, a web page, building for other platforms, previews. The application and swaplive share one machine; requests to `127.0.0.1` between applications are not blocked. A push whose connection is cut is not switched: just before the switch the hook looks whether the person who pushed is still there. If the cut comes in the last moments it can still go live; `releases` tells the truth. Removing swaplive has no command yet: stop and disable `swaplive.socket` and `swaplive.service`, remove the two units, the users `ship` and `sl-*`, `/var/lib/swaplive`, `/run/swaplive` and the program.
+Databases, several servers, containers, a web page, building for other platforms, previews. The application and swaplive share one machine; requests to `127.0.0.1` between applications are not blocked. A push whose connection is cut is not switched: just before the switch the hook looks whether the person who pushed is still there. If the cut comes in the last moments it can still go live; `releases` tells the truth. `releases` and `status` say when a push that went live was not seen to its end by the person who made it, and the next push says it too. `swaplive uninstall --yes` removes swaplive completely (units, users, `/var/lib/swaplive`, the program) and keeps the data of the apps in `swaplive-kept-<time>` next to it unless `--delete-data` is given.
 
 ## Development
 
