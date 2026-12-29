@@ -83,7 +83,7 @@ func update(options Options, newRev, ref string, stdout, stderr io.Writer, geten
 		Hint: control.Hint(account, getenv), Tar: true,
 	}
 
-	code, err := control.CallConfirm(options.Socket, request, archive, stdout, stderr, options.confirm(stderr))
+	code, err := control.CallConfirm(options.Socket, request, archive, stdout, stderr, options.confirm(stderr, getenv))
 	if err != nil {
 		text.Printf(stderr, "swaplive: %v\n", err)
 
@@ -157,11 +157,11 @@ func (a *archive) Read(p []byte) (int, error) {
 	return n, err //nolint:wrapcheck // io.EOF has to stay as it is
 }
 
-const pause = 700 * time.Millisecond
+const pause = 300 * time.Millisecond
 
 // confirm writes a line to the pusher and then looks whether git, which relays it, is still there.
 // When the connection is gone git ends on that write, and the hook has lost its parent.
-func (o *Options) confirm(stderr io.Writer) func() bool {
+func (o *Options) confirm(stderr io.Writer, getenv func(string) string) func() bool {
 	parent := os.Getppid()
 
 	return func() bool {
@@ -172,6 +172,25 @@ func (o *Options) confirm(stderr io.Writer) func() bool {
 			return o.Listening()
 		}
 
-		return os.Getppid() == parent
+		return connectionAlive(getenv) && os.Getppid() == parent
 	}
+}
+
+const sshFields = 4
+
+// connectionAlive asks the kernel whether the ssh connection of the pusher is still established.
+// When it cannot tell (no SSH_CONNECTION, no ss) it says yes: only a connection that is seen to be gone stops a push.
+func connectionAlive(getenv func(string) string) bool {
+	fields := strings.Fields(getenv("SSH_CONNECTION"))
+	if len(fields) != sshFields {
+		return true
+	}
+
+	out, err := exec.CommandContext(context.Background(), "ss", "-H", "-t", "-n", "state", "established",
+		"src", fields[2], "sport", "=", ":"+fields[3], "dst", fields[0], "dport", "=", ":"+fields[1]).Output() //nolint:gosec // the values come from sshd
+	if err != nil {
+		return true
+	}
+
+	return len(strings.TrimSpace(string(out))) > 0
 }

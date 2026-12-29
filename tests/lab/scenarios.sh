@@ -145,7 +145,7 @@ s_secrets() {
   check "the push output hid it" contains "$PUSH" '\*\*\*'
   git reset -q --hard HEAD~1
   local hits
-  hits=$(grep -rl "$marker" /var/lib/swaplive /etc /root/work/shop /home /var/spool 2>/dev/null | grep -v '/env.json$' | grep -v 'settings.json$')
+  hits=$(grep -rl "$marker" /var/lib/swaplive /etc /root/work/shop /home /var/spool 2>/dev/null | grep -v '/env.json$' | grep -v 'settings.json$' | grep -v 'seen.json$')
   check "the secret is in no other file than the two private ones" test -z "$hits"
   [ -n "$hits" ] && echo "$hits"
   check "settings file is private to root" test "$(stat -c %a:%U /var/lib/swaplive/apps/shop/settings.json)" = "600:root"

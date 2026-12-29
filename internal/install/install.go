@@ -398,6 +398,10 @@ func portHolder(addr string) string {
 func prepare(ctx context.Context, options *Options) error {
 	var held []string
 
+	if options.Root == "" {
+		options.Root = server.DefaultRoot
+	}
+
 	if old, err := server.LoadConfig(options.Root); err == nil {
 		options.Inherit(&old)
 
