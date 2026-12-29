@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/state"
 	"github.com/umpty/swaplive/internal/text"
@@ -263,6 +264,7 @@ func (e *Engine) ListApps() (string, error) {
 		}
 
 		text.Printf(&b, "%-24s  %-24s  %s\n", app.Name, live, strings.Join(app.Domains, ","))
+		e.certLines(&b, app)
 	}
 
 	if damaged != nil {
@@ -288,4 +290,21 @@ func (e *Engine) keepData(name string) (string, error) {
 	}
 
 	return target, nil
+}
+
+// certLines says, for every domain with a known state, how its certificate stands and why it fails.
+func (e *Engine) certLines(b *strings.Builder, app *state.App) {
+	book := certstate.Open(filepath.Join(e.Store.Root(), "certstate.json"), time.Now)
+
+	for _, domain := range app.Domains {
+		entry, known := book.Entry(domain)
+
+		switch {
+		case !known:
+		case entry.OK:
+			text.Printf(b, "  %s: certificate ok\n", domain)
+		default:
+			text.Printf(b, "  %s: certificate failing (%d tries), next try at %s: %s\n", domain, entry.Failures, entry.Next.Format("2006-01-02 15:04"), text.Clean(entry.Reason))
+		}
+	}
 }

@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"context"
+	"github.com/umpty/swaplive/internal/certstate"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -319,5 +320,24 @@ func TestTheRepositoryBelongsToTheUserThatReceivesPushes(t *testing.T) {
 	hook := ignore.Val(os.ReadFile(filepath.Join(w.store.RepoDir("other"), "hooks", "pre-receive")))
 	if !strings.Contains(string(hook), "--socket '/run/x'") || !strings.Contains(string(hook), "placed by swaplive") {
 		t.Errorf("hook:\n%s", hook)
+	}
+}
+
+func TestTheListShowsWhyACertificateFails(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	book := certstate.Open(filepath.Join(w.store.Root(), "certstate.json"), time.Now)
+	ignore.Err(book.Failed("shop.test", "the name does not lead here\nyet"))
+
+	list := ignore.Val(w.engine.ListApps())
+	if !strings.Contains(list, "shop.test: certificate failing (1 tries)") || !strings.Contains(list, "the name does not lead here") {
+		t.Errorf("list:\n%s", list)
+	}
+
+	ignore.Err(book.Obtained("shop.test"))
+
+	if list := ignore.Val(w.engine.ListApps()); !strings.Contains(list, "certificate ok") {
+		t.Errorf("list after success:\n%s", list)
 	}
 }

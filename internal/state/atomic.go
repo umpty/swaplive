@@ -3,11 +3,10 @@ package state
 import (
 	"errors"
 	"fmt"
+	"github.com/umpty/swaplive/internal/ignore"
 	"os"
 	"path/filepath"
 	"syscall"
-
-	"github.com/umpty/swaplive/internal/ignore"
 )
 
 const (
@@ -84,8 +83,6 @@ func (s *Store) write(path string, data []byte, mode os.FileMode, emergency bool
 	err := writeAtomic(path, data, mode)
 	if err != nil && emergency && IsFull(err) && s.freeReserve() {
 		err = writeAtomic(path, data, mode)
-		// The reserve is set aside again at once, before anything else can take the space it gave.
-		ignore.Err(s.EnsureReserve())
 	}
 
 	return err

@@ -195,12 +195,13 @@ s_diskfull() {
   check "it says the disk is full" contains "$PUSH" "disk of the server is full"
   check "the old one still serves" test "$(say tiny.test)" = t3
   check "the reserve was not used up by a push" test -f /var/lib/swaplive/reserve
+  dd if=/dev/zero of=/var/lib/swaplive/filler2 bs=64k 2> /dev/null
   out=$($SL back tiny 2>&1); check "back works on a full disk" test $? -eq 0
   echo "$out" | tail -2
   check "back served the earlier release" test "$(say tiny.test)" = t2
   check "the state shows it" test "$($SL releases tiny | awk '$1 == "*" {print $2}')" -ge 1
   check "the reserve is set aside again after back" test -f /var/lib/swaplive/reserve
-  rm -f /var/lib/swaplive/filler; dd if=/dev/zero of=/var/lib/swaplive/filler bs=64k 2> /dev/null
+  rm -f /var/lib/swaplive/filler /var/lib/swaplive/filler2; dd if=/dev/zero of=/var/lib/swaplive/filler bs=64k 2> /dev/null
   $SL back tiny 3 > /dev/null 2>&1; check "back works a second time on a full disk" test $? -eq 0
   check "and the third time" test "$($SL back tiny 2 > /dev/null 2>&1; echo $?)" -eq 0
   check "the third time served the release asked for" test "$(say tiny.test)" = t2
@@ -282,6 +283,16 @@ s_certs() {
   echo "serial $serial1 then $serial2"
   check "certificates are stored by swaplive only below its own directory" test -d /var/lib/swaplive/certs
   cd "$WORK/shop" || exit 1
+  $SL apps add nohere nohere.test > /dev/null
+  check "http for a name without a certificate is not sent to https" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nohere.test' http://127.0.0.1/)" != 308
+  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1
+  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1
+  sleep 2; apps_out=$($SL apps); echo "$apps_out"
+  check "the list says why the certificate fails" contains "$apps_out" "nohere.test: certificate failing (1 tries)"
+  check "the second visit did not ask the authority again" absent "$apps_out" "(2 tries)"
+  systemctl restart swaplive.service; sleep 3
+  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  check "the pause survives a restart" absent "$($SL apps)" "(2 tries)"
   commit tls1; push; check "a push still works with certificates" test "$(curl -s --cacert "$WORK/pebble-root.pem" https://shop.test/)" = tls1
 }
 
