@@ -21,6 +21,8 @@ import (
 	"github.com/umpty/swaplive/internal/state"
 )
 
+const shopSite = "shop.test"
+
 func TestMain(m *testing.M) {
 	if runnertest.RunApp() {
 		return
@@ -101,7 +103,7 @@ func startServer(t *testing.T, dir string) (socket string, router *proxy.Router)
 		engine.Wait()
 	})
 
-	if addErr := engine.AddApp(ctx, "shop", []string{"shop.test"}, "", &discard{}); addErr != nil {
+	if addErr := engine.AddApp(ctx, "shop", []string{shopSite}, "", &discard{}); addErr != nil {
 		t.Fatal(addErr)
 	}
 
@@ -132,7 +134,7 @@ func TestHookSendsTheCommitAndRelaysTheAnswer(t *testing.T) {
 	}
 
 	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
-	request.Host = "shop.test"
+	request.Host = shopSite
 	recorded := httptest.NewRecorder()
 	router.ServeHTTP(recorded, request)
 
@@ -182,3 +184,34 @@ type discard struct{}
 
 func (discard) Say(string)    {}
 func (discard) Confirm() bool { return true }
+
+func TestAPushWhoseConnectionIsGoneIsNotSwitched(t *testing.T) {
+	t.Parallel()
+
+	dir, err := os.MkdirTemp("", "hk") //nolint:usetesting // the path of a unix socket must stay short
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { ignore.Err(os.RemoveAll(dir)) })
+
+	repo, rev := commit(t, dir)
+	socket, router := startServer(t, dir)
+	options := hook.Options{Socket: socket, Branch: "main", App: "shop", GitDir: filepath.Join(repo, ".git"), Listening: func() bool { return false }}
+
+	var stdout, stderr bytes.Buffer
+
+	code := hook.Run(options, strings.NewReader(strings.Repeat("0", 40)+" "+rev+" refs/heads/main\n"), &stdout, &stderr, func(string) string { return "" })
+	if code == 0 {
+		t.Fatalf("the hook said yes to a push that nobody listens to:\n%s", stderr.String())
+	}
+
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", http.NoBody)
+	request.Host = shopSite
+	recorded := httptest.NewRecorder()
+	router.ServeHTTP(recorded, request)
+
+	if recorded.Code == http.StatusOK {
+		t.Errorf("the site is live although the pusher was gone: %q", recorded.Body.String())
+	}
+}

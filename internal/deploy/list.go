@@ -23,12 +23,13 @@ type item struct {
 	Subject  string    `json:"subject"`
 	Created  time.Time `json:"created"`
 	Live     bool      `json:"live"`
+	Running  bool      `json:"running"`
 	Migrates bool      `json:"migrates"`
 	Settings []string  `json:"settings"`
 }
 
 // Releases lists the finished releases of an app, newest first, as lines of text or as JSON.
-func (e *Engine) Releases(app string, asJSON bool) (string, error) { //nolint:revive // it names the one question the caller answers
+func (e *Engine) Releases(app string, asJSON bool) (string, error) { //nolint:revive,cyclop // it lists and marks in one pass, and names the one question the caller answers
 	current, err := e.Store.App(app)
 	if err != nil {
 		return "", fmt.Errorf("%w", err)
@@ -57,6 +58,10 @@ func (e *Engine) Releases(app string, asJSON bool) (string, error) { //nolint:re
 		}
 
 		note := ""
+		if it.Live && !it.Running {
+			note += "  not running"
+		}
+
 		if it.Migrates {
 			note += "  migration"
 		}
@@ -80,7 +85,7 @@ func humanOrNow(age time.Duration, live bool) string { //nolint:revive // it nam
 }
 
 func (e *Engine) items(app *state.App) ([]item, error) {
-	releases, err := e.Store.Releases(app.Name)
+	releases, err := e.releasesOf(app.Name)
 	if err != nil {
 		return nil, fmt.Errorf("list releases: %w", err)
 	}
@@ -94,7 +99,7 @@ func (e *Engine) items(app *state.App) ([]item, error) {
 
 		items = append(items, item{
 			N: release.N, Rev: shortOf(release.Rev), Subject: release.Subject, Created: release.Created,
-			Live: release.N == app.Live.N, Migrates: release.Migrates, Settings: release.Settings,
+			Live: release.N == app.Live.N, Running: release.N == app.Live.N && e.Run.Active(context.Background(), app.Live.Unit), Migrates: release.Migrates, Settings: release.Settings,
 		})
 	}
 
@@ -121,15 +126,5 @@ func (e *Engine) Logs(ctx context.Context, app string, lines int) (string, error
 		return "", failf("no logs: %v", err)
 	}
 
-	settings, err := e.Store.Settings(app)
-	if err != nil {
-		return "", fmt.Errorf("read settings: %w", err)
-	}
-
-	values := make([]string, 0, len(settings))
-	for _, value := range settings {
-		values = append(values, value)
-	}
-
-	return text.NewFilter(values).Safe(data), nil
+	return e.Hide(app, data), nil
 }

@@ -24,21 +24,22 @@ func TestParseAcceptsTheAllowedWords(t *testing.T) {
 	t.Parallel()
 
 	for line, want := range map[string]control.Request{
-		"releases shop":               {Cmd: wordReleases, App: shopApp},
-		"releases shop --json":        {Cmd: wordReleases, App: shopApp, JSON: true},
-		"back shop":                   {Cmd: wordBack, App: shopApp},
-		"back shop 3":                 {Cmd: wordBack, App: shopApp, N: 3},
-		"back shop 3 anyway":          {Cmd: wordBack, App: shopApp, N: 3, Anyway: true},
-		"back shop anyway":            {Cmd: wordBack, App: shopApp, Anyway: true},
-		"logs shop":                   {Cmd: "logs", App: shopApp},
-		"logs shop 50":                {Cmd: "logs", App: shopApp, N: 50},
-		"env shop list":               {Cmd: wordEnv, App: shopApp, Sub: wordList},
-		"env shop set DB_URL":         {Cmd: wordEnv, App: shopApp, Sub: "set", Key: "DB_URL"},
-		"env shop unset DB_URL":       {Cmd: wordEnv, App: shopApp, Sub: "unset", Key: "DB_URL"},
-		wordApps:                      {Cmd: wordApps, Sub: wordList},
-		"apps list":                   {Cmd: wordApps, Sub: wordList},
-		"apps add shop a.test b.test": {Cmd: wordApps, Sub: "add", App: shopApp, Domains: []string{"a.test", "b.test"}},
-		"apps remove shop shop":       {Cmd: wordApps, Sub: "remove", App: shopApp, Key: shopApp}, //nolint:dupword // the name is written twice on purpose
+		"releases shop":                     {Cmd: wordReleases, App: shopApp},
+		"releases shop --json":              {Cmd: wordReleases, App: shopApp, JSON: true},
+		"back shop":                         {Cmd: wordBack, App: shopApp},
+		"back shop 3":                       {Cmd: wordBack, App: shopApp, N: 3},
+		"back shop 3 anyway":                {Cmd: wordBack, App: shopApp, N: 3, Anyway: true},
+		"back shop anyway":                  {Cmd: wordBack, App: shopApp, Anyway: true},
+		"logs shop":                         {Cmd: "logs", App: shopApp},
+		"logs shop 50":                      {Cmd: "logs", App: shopApp, N: 50},
+		"env shop list":                     {Cmd: wordEnv, App: shopApp, Sub: wordList},
+		"env shop set DB_URL":               {Cmd: wordEnv, App: shopApp, Sub: "set", Key: "DB_URL"},
+		"env shop unset DB_URL":             {Cmd: wordEnv, App: shopApp, Sub: "unset", Key: "DB_URL"},
+		wordApps:                            {Cmd: wordApps, Sub: wordList},
+		"apps list":                         {Cmd: wordApps, Sub: wordList},
+		"apps add shop a.test b.test":       {Cmd: wordApps, Sub: "add", App: shopApp, Domains: []string{"a.test", "b.test"}},
+		"apps remove shop shop delete-data": {Cmd: wordApps, Sub: "remove", App: shopApp, Key: shopApp, Delete: true}, //nolint:dupword // the name is written twice on purpose
+		"apps remove shop shop":             {Cmd: wordApps, Sub: "remove", App: shopApp, Key: shopApp},               //nolint:dupword // the name is written twice on purpose
 	} {
 		command, err := sshcmd.Parse(line)
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/umpty/swaplive/internal/envfile"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/ship"
 	"github.com/umpty/swaplive/internal/state"
@@ -43,7 +44,7 @@ func (e *Engine) Back(ctx context.Context, app string, target int, anyway bool, 
 		return failf("could not go back to release %d: %v. Nothing was switched, %s", release.N, err, c.previous())
 	}
 
-	return nil
+	return c.takeSettingsOf(release.N)
 }
 
 func (c *change) cleanupInstance() {
@@ -53,7 +54,7 @@ func (c *change) cleanupInstance() {
 }
 
 func (c *change) pick(target int, anyway bool) (state.Release, error) { //nolint:revive,cyclop // it names the one question the caller answers, and walks the releases once
-	releases, err := c.e.Store.Releases(c.app.Name)
+	releases, err := c.e.releasesOf(c.app.Name)
 	if err != nil {
 		return state.Release{}, fmt.Errorf("list releases: %w", err)
 	}
@@ -62,7 +63,14 @@ func (c *change) pick(target int, anyway bool) (state.Release, error) { //nolint
 
 	for _, release := range releases { //nolint:gocritic // the records are small and only read
 		finished := release.Status == state.Live || release.Status == state.Old
-		if !finished || release.N == c.app.Live.N {
+		isLive := release.N == c.app.Live.N
+		if isLive && target == release.N && !c.e.Run.Active(c.ctx, c.app.Live.Unit) {
+			chosen = release
+
+			continue
+		}
+
+		if !finished || isLive {
 			continue
 		}
 
@@ -75,8 +83,9 @@ func (c *change) pick(target int, anyway bool) (state.Release, error) { //nolint
 		return chosen, c.nothingToGoBackTo(target)
 	}
 
-	if blocker := migrationBetween(releases, chosen.N, c.app.Live.N); blocker != 0 && !anyway {
-		return chosen, failf("release %d ran a migration step, so the database may not work with release %d. If you are sure, say so with a second word: %s back %s %d anyway",
+	blocker := max(migrationBetween(releases, chosen.N, c.app.Live.N), c.app.Migrated)
+	if blocker > chosen.N && chosen.N != c.app.Live.N && !anyway {
+		return chosen, failf("release %d ran a migration step, so the database may not work with release %d, and the data does not go back with the code. If you are sure, say so with a second word: %s back %s %d anyway",
 			blocker, chosen.N, c.hint, c.app.Name, chosen.N)
 	}
 
@@ -101,4 +110,18 @@ func migrationBetween(releases []state.Release, target, live int) int {
 	}
 
 	return blocker
+}
+
+// takeSettingsOf makes the settings of a release the settings of the app, so that the next push does not bring back what was left.
+func (c *change) takeSettingsOf(n int) error {
+	values, err := envfile.Load(c.e.Store.EnvPath(c.app.Name, n))
+	if err != nil {
+		return failf("went back, but the settings of release %d could not be read (%v): the next push uses the settings that were set last", n, err)
+	}
+
+	if err := c.e.Store.SaveSettings(c.app.Name, values); err != nil {
+		return failf("went back, but the settings could not be saved (%v): the next push uses the settings that were set last", err)
+	}
+
+	return nil
 }

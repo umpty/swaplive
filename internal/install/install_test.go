@@ -3,6 +3,7 @@ package install_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/install"
+	"github.com/umpty/swaplive/internal/server"
 )
 
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dutJzQVa5 me@laptop"
@@ -277,5 +279,100 @@ func TestRootAndProgramAreOnlyClaimedWhenEmptyOrOurs(t *testing.T) { //nolint:cy
 
 	if err := install.PlaceProgramFor(&link); !errors.Is(err, install.ErrInstall) {
 		t.Errorf("a link was replaced: %v", err)
+	}
+}
+
+func TestAnUpdateKeepsEverythingThatWasChosen(t *testing.T) { //nolint:cyclop // a test that walks one flow step by step
+	t.Parallel()
+
+	chosen := options(t)
+	chosen.HTTP, chosen.HTTPS, chosen.ShipUser = "127.0.0.1:8080", ":8443", "deploy"
+	chosen.AcmeCA, chosen.Email, chosen.AcmeRoot = "https://ca.example/dir", "me@example.test", "/etc/ca.pem"
+
+	if err := install.SaveConfigFor(&chosen); err != nil {
+		t.Fatal(err)
+	}
+
+	before := install.SocketUnitText(&chosen)
+
+	update := install.Options{
+		Keys: []string{key},
+		Root: chosen.Root,
+	}
+
+	old, err := server.LoadConfig(chosen.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	update.Inherit(&old)
+	update.Defaults()
+	update.UnitDir = chosen.UnitDir
+
+	if update.HTTP != chosen.HTTP || update.HTTPS != chosen.HTTPS || update.ShipUser != "deploy" || update.AcmeCA != chosen.AcmeCA || update.Email != chosen.Email || update.AcmeRoot != chosen.AcmeRoot || update.Bin != chosen.Bin || update.Socket != chosen.Socket {
+		t.Fatalf("the update forgot what was chosen: %+v", update.Config)
+	}
+
+	if got := install.SocketUnitText(&update); got != before {
+		t.Errorf("the update changes the sockets:\n%s\nagainst\n%s", got, before)
+	}
+
+	off := install.Options{NoHTTPS: true}
+	off.Inherit(&old)
+
+	if off.HTTPS != "" {
+		t.Errorf("--no-https did not turn https off: %q", off.HTTPS)
+	}
+}
+
+func TestAPortThatAnotherProgramHoldsStopsTheInstallation(t *testing.T) {
+	t.Parallel()
+
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { ignore.Err(listener.Close()) })
+
+	o := options(t)
+	o.HTTP, o.HTTPS = listener.Addr().String(), ""
+
+	err = install.CheckPortsFor(&o, nil, func(string) string { return "nginx" })
+	if !errors.Is(err, install.ErrInstall) || !strings.Contains(err.Error(), "nginx") || !strings.Contains(err.Error(), "--http 127.0.0.1:8080") {
+		t.Fatalf("error = %v", err)
+	}
+
+	if err := install.CheckPortsFor(&o, []string{o.HTTP}, func(string) string { return "" }); err != nil {
+		t.Errorf("a port that swaplive holds itself was refused: %v", err)
+	}
+
+	if got := install.HolderOf(`LISTEN 0 511 0.0.0.0:80 0.0.0.0:* users:(("nginx",pid=412,fd=6),("nginx",pid=413,fd=6))`); got != "nginx" {
+		t.Errorf("holder = %q", got)
+	}
+}
+
+func TestKeysAreCheckedBeforeAnythingIsChanged(t *testing.T) {
+	t.Parallel()
+
+	o := options(t)
+	o.Keys = nil
+
+	if err := install.PreCheckFor(&o); !errors.Is(err, install.ErrInstall) || !strings.Contains(err.Error(), "no public key") {
+		t.Errorf("no key: %v", err)
+	}
+
+	if _, err := os.Stat(o.Root); err == nil {
+		t.Error("the check made something")
+	}
+
+	o.Keys = []string{key}
+	if err := install.PreCheckFor(&o); err != nil {
+		t.Errorf("a good key: %v", err)
+	}
+
+	o.Keys = []string{"not a key"}
+	if err := install.PreCheckFor(&o); err == nil {
+		t.Error("a bad key was accepted")
 	}
 }

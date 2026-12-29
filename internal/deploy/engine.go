@@ -3,6 +3,7 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +41,7 @@ type Engine struct {
 	mu     sync.Mutex
 	busy   map[string]job
 	drains sync.WaitGroup
+	retry  map[string]*backoff
 }
 
 // Reporter receives the lines a person sees and decides whether the switch may go on.
@@ -106,14 +108,9 @@ func (e *Engine) newChange(ctx context.Context, name string, rep Reporter, hint 
 		return nil, fmt.Errorf("read settings: %w", err)
 	}
 
-	values := make([]string, 0, len(settings))
-	for _, value := range settings {
-		values = append(values, value)
-	}
-
 	return &change{
 		e: e, ctx: ctx, app: app, rep: rep, settings: settings, hint: hint,
-		filter: text.NewFilter(values), before: e.Router.Failures(name), started: time.Now(),
+		filter: text.NewFilter(e.secretValues(name)), before: e.Router.Failures(name), started: time.Now(),
 	}, nil
 }
 
@@ -168,7 +165,12 @@ func (c *change) fail(err error) error {
 		message = "the disk of the server is full"
 	}
 
-	return failf("release %d failed: %s. Nothing was switched, %s", c.rel.N, message, c.previous())
+	tail := ""
+	if c.rel.Migrates {
+		tail = ". The migration step did run: the database may have changed, and going back does not bring the data back"
+	}
+
+	return failf("release %d failed: %s. Nothing was switched, %s%s", c.rel.N, message, c.previous(), tail)
 }
 
 func (c *change) cleanup() {
@@ -182,7 +184,9 @@ func (c *change) cleanup() {
 		ignore.Err(c.e.Run.Stop(ctx, c.buildUnit("build")))
 		ignore.Err(c.e.Run.Stop(ctx, c.buildUnit("migrate")))
 		ignore.Err(c.e.Store.RemoveRelease(c.app.Name, c.rel.N))
-		c.giveBackNumber()
+		if !c.rel.Migrates {
+			c.giveBackNumber()
+		}
 	}
 }
 
@@ -248,8 +252,52 @@ const defaultKeep = 5
 
 // New returns an engine. Keep is how many finished releases stay on disk.
 func New(store *state.Store, run runner.Runner, router *proxy.Router, self string) *Engine {
-	return &Engine{Store: store, Run: run, Router: router, Keep: defaultKeep, Self: self, Ship: Ship{UID: -1, GID: -1}, Logf: func(string, ...any) {}, busy: map[string]job{}}
+	return &Engine{Store: store, Run: run, Router: router, Keep: defaultKeep, Self: self, Ship: Ship{UID: -1, GID: -1}, Logf: func(string, ...any) {}, busy: map[string]job{}, retry: map[string]*backoff{}}
 }
 
 // Wait returns when the old releases that are draining have stopped.
 func (e *Engine) Wait() { e.drains.Wait() }
+
+// secretValues is every value that is a setting now or ever was one.
+func (e *Engine) secretValues(app string) []string {
+	values := e.Store.SeenSecrets(app)
+
+	if settings, err := e.Store.Settings(app); err == nil {
+		for _, value := range settings {
+			values = append(values, value)
+		}
+	}
+
+	return values
+}
+
+// Hide replaces every value that is or was a setting of the app, and makes the text safe to print.
+func (e *Engine) Hide(app, s string) string {
+	return text.NewFilter(e.secretValues(app)).Safe(s)
+}
+
+// releasesOf lists the releases of an app. A damaged record is skipped and logged.
+func (e *Engine) releasesOf(app string) ([]state.Release, error) {
+	releases, err := e.Store.Releases(app)
+
+	if _, ok := errors.AsType[*state.DamagedError](err); ok {
+		e.Logf("%s: %v", app, err)
+
+		return releases, nil
+	}
+
+	return releases, err //nolint:wrapcheck // the store names what it was reading
+}
+
+// appsOf lists the apps. A damaged one is skipped and logged.
+func (e *Engine) appsOf() ([]state.App, error) {
+	apps, err := e.Store.Apps()
+
+	if _, ok := errors.AsType[*state.DamagedError](err); ok {
+		e.Logf("%v", err)
+
+		return apps, nil
+	}
+
+	return apps, err //nolint:wrapcheck // the store names what it was reading
+}

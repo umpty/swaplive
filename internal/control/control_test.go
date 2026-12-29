@@ -21,6 +21,8 @@ import (
 	"github.com/umpty/swaplive/internal/state"
 )
 
+const revA = "aaaaaaa"
+
 const (
 	shopApp  = "shop"
 	shopHost = "shop.test"
@@ -207,7 +209,7 @@ func TestAPushThatIsCutOffChangesNothing(t *testing.T) {
 
 	r := start(t)
 	r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil)
-	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "aaaaaaa"}, runnertest.Commit("v1", "ok"))
+	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: revA}, runnertest.Commit("v1", "ok"))
 
 	archive := runnertest.Commit("v2", "ok", `build = "sleep 5"`)
 
@@ -255,7 +257,7 @@ func TestTheClientLeavingBeforeTheSwitchAbortsIt(t *testing.T) {
 
 	r := start(t)
 	r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil)
-	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "aaaaaaa"}, runnertest.Commit("v1", "ok"))
+	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: revA}, runnertest.Commit("v1", "ok"))
 
 	archive := runnertest.Commit("v2", "ok", `build = "sleep 30"`)
 
@@ -321,5 +323,43 @@ func TestACallWithoutAServerSaysSo(t *testing.T) {
 	_, err := control.Call(filepath.Join(t.TempDir(), "none"), control.Request{Cmd: "apps"}, nil, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "cannot reach the swaplive server") {
 		t.Errorf("error = %v", err)
+	}
+}
+
+func TestAppsAreAddedAndRemovedOnTheServerOnly(t *testing.T) {
+	t.Parallel()
+
+	r := start(t)
+
+	for _, sub := range []string{subAdd, "remove"} {
+		code, _, stderr := r.call(t, control.Request{Cmd: control.CmdApps, Sub: sub, App: shopApp, Key: shopApp, Domains: []string{shopHost}, Remote: true}, nil)
+		if code != 1 || !strings.Contains(stderr, "as root on the server") {
+			t.Errorf("%s over ssh: %d %q", sub, code, stderr)
+		}
+	}
+
+	if code, _, stderr := r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil); code != 0 {
+		t.Errorf("add on the server: %d %q", code, stderr)
+	}
+}
+
+func TestAPusherWhoIsGoneDoesNotGiveTheGo(t *testing.T) {
+	t.Parallel()
+
+	r := start(t)
+	r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil)
+	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: revA}, runnertest.Commit("v1", "ok"))
+
+	var stderr bytes.Buffer
+
+	request := control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "bbbbbbb", Tar: true}
+
+	code, err := control.CallConfirm(r.socket, request, bytes.NewReader(runnertest.Commit("v2", "ok")), io.Discard, &stderr, func() bool { return false })
+	if err != nil || code != 1 || !strings.Contains(stderr.String(), "connection was cut") {
+		t.Fatalf("code %d, err %v, stderr %q", code, err, stderr.String())
+	}
+
+	if got := r.get(shopHost, "/"); got != "v1" {
+		t.Errorf("the push went live without the go of its pusher: %q", got)
 	}
 }

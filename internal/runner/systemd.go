@@ -58,6 +58,10 @@ func properties(job Job) []string { //nolint:gocritic // a record that is read a
 		"UMask=0077",
 	)
 
+	for _, path := range job.Hidden {
+		props = append(props, "InaccessiblePaths=-"+path)
+	}
+
 	for _, path := range job.Writable {
 		props = append(props, "ReadWritePaths="+path)
 	}
@@ -79,7 +83,7 @@ func (s Systemd) command(job Job) []string { //nolint:gocritic // a record that 
 }
 
 func runArgs(unit string, props []string, flags ...string) []string {
-	args := []string{"--unit=" + unit, "--collect", "--quiet"}
+	args := []string{"--unit=" + unit, "--collect", "--quiet", "--expand-environment=no"}
 	args = append(args, flags...)
 
 	for _, prop := range props {
@@ -130,7 +134,7 @@ func (s Systemd) Build(ctx context.Context, job Job, out io.Writer) error { //no
 
 // Start starts a unit and returns when systemd has started it.
 func (s Systemd) Start(ctx context.Context, job Job) error { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
-	props := append(properties(job), "Restart=on-failure", "RestartSec=1", "TimeoutStopSec=20", "SyslogIdentifier="+job.Unit)
+	props := append(properties(job), "Restart=always", "RestartSec=2", "RestartSteps=6", "RestartMaxDelaySec=60", "StartLimitIntervalSec=0", "TimeoutStopSec=20", "SyslogIdentifier="+job.Unit)
 	args := append(runArgs(job.Unit, props), s.command(job)...)
 
 	return output(ctx, s.tool("systemd-run"), args...)

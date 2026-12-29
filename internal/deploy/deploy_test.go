@@ -37,7 +37,7 @@ func TestDeployPutsTheFirstReleaseLive(t *testing.T) {
 
 	w.serves("v1")
 
-	for _, want := range []string{"receiving 1111111 as release 1", "started on trial, GET /health 200", "switched. 0 requests failed. First release"} {
+	for _, want := range []string{"receiving 1111111 as release 1", "started on trial, GET /health 200", "switched. 0 requests failed so far. First release"} {
 		if !strings.Contains(rep.text(), want) {
 			t.Errorf("output lacks %q:\n%s", want, rep.text())
 		}

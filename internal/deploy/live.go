@@ -19,6 +19,7 @@ import (
 
 const (
 	secondsPerStep = time.Second
+	fixedHidden    = 3
 	openMode       = 0o644
 )
 
@@ -86,10 +87,6 @@ func (c *change) prepare() error {
 	c.rel.Config = string(data)
 	c.rel.Settings = names(c.settings)
 
-	if err := c.e.Store.WriteEnv(c.app.Name, c.rel.N, c.settings); err != nil {
-		return fmt.Errorf("save settings: %w", err)
-	}
-
 	if err := c.e.Store.SaveRelease(c.app.Name, &c.rel); err != nil {
 		return fmt.Errorf("save release: %w", err)
 	}
@@ -116,12 +113,17 @@ func (c *change) runSteps() error {
 		job := c.job(c.buildUnit("build"), c.cfg.Build, false)
 		job.MemoryMax = c.cfg.BuildMemory
 		job.Timeout = time.Duration(c.cfg.BuildTimeout) * secondsPerStep
+		job.Hidden = c.hiddenFromBuild()
 
 		if err := c.e.Run.Build(c.ctx, job, c.output()); err != nil {
 			return failf("the build failed (%v), its output is above", err)
 		}
 
 		c.sayf("built in %.1f s", time.Since(started).Seconds())
+	}
+
+	if err := c.e.Store.WriteEnv(c.app.Name, c.rel.N, c.settings); err != nil {
+		return fmt.Errorf("save settings: %w", err)
 	}
 
 	return c.migrate()
@@ -137,13 +139,17 @@ func (c *change) migrate() error {
 		return fmt.Errorf("save release: %w", err)
 	}
 
+	if err := c.rememberMigration(); err != nil {
+		return err
+	}
+
 	c.sayf("running the migration step  (%s)", c.cfg.Migrate)
 
 	job := c.job(c.buildUnit("migrate"), c.cfg.Migrate, true)
 	job.Timeout = time.Duration(c.cfg.BuildTimeout) * secondsPerStep
 
 	if err := c.e.Run.Build(c.ctx, job, c.output()); err != nil {
-		return failf("the migration step failed (%v), its output is above. The release is marked as having started a migration, so going back past it asks for a second word", err)
+		return failf("the migration step failed (%v), its output is above.  The migration is remembered, so going back past it asks for a second word", err)
 	}
 
 	return nil
@@ -247,7 +253,7 @@ func (c *change) switchTo(port int, emergency bool) error {
 	failed := c.e.Router.Failures(c.app.Name) - c.before
 	c.unit = ""
 
-	c.sayf("switched. %d requests failed. %s", failed, c.advice(previous.N))
+	c.sayf("switched. %d requests failed so far. %s", failed, c.advice(previous.N))
 	c.retire(old, previous)
 	c.prune()
 
@@ -282,7 +288,7 @@ func (c *change) retire(old *proxy.Target, previous state.Instance) {
 }
 
 func (c *change) prune() {
-	releases, err := c.e.Store.Releases(c.app.Name)
+	releases, err := c.e.releasesOf(c.app.Name)
 	if err != nil {
 		return
 	}
@@ -303,4 +309,34 @@ func (c *change) prune() {
 			ignore.Err(c.e.Store.RemoveRelease(c.app.Name, oldest.N))
 		}
 	}
+}
+
+func (c *change) rememberMigration() error {
+	fresh, err := c.e.Store.App(c.app.Name)
+	if err != nil {
+		return fmt.Errorf("remember the migration: %w", err)
+	}
+
+	fresh.Migrated = max(fresh.Migrated, c.rel.N)
+
+	if err := c.e.Store.SaveApp(&fresh, false); err != nil {
+		return fmt.Errorf("remember the migration: %w", err)
+	}
+
+	c.app.Migrated = fresh.Migrated
+
+	return nil
+}
+
+// hiddenFromBuild lists what the build may not see: the settings of every release and of the app, and the data.
+func (c *change) hiddenFromBuild() []string {
+	releases := ignore.Val(c.e.releasesOf(c.app.Name))
+	hidden := make([]string, 0, len(releases)+fixedHidden)
+	hidden = append(hidden, filepath.Join(c.e.Store.AppDir(c.app.Name), "settings.json"), filepath.Join(c.e.Store.AppDir(c.app.Name), "seen.json"), c.e.Store.DataDir(c.app.Name))
+
+	for _, release := range releases { //nolint:gocritic // the records are small and only read
+		hidden = append(hidden, c.e.Store.EnvPath(c.app.Name, release.N))
+	}
+
+	return hidden
 }

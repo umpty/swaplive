@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/user"
 	"strings"
+	"time"
 
 	"github.com/umpty/swaplive/internal/control"
 	"github.com/umpty/swaplive/internal/text"
@@ -29,6 +30,8 @@ type Options struct {
 	Branch string
 	App    string
 	GitDir string
+	// Listening says whether the person who pushed is still there. Nil asks the process that runs the hook.
+	Listening func() bool
 }
 
 // Run reads the updates git offers on stdin and deploys the one for the branch. It returns the exit code.
@@ -80,7 +83,7 @@ func update(options Options, newRev, ref string, stdout, stderr io.Writer, geten
 		Hint: control.Hint(account, getenv), Tar: true,
 	}
 
-	code, err := control.Call(options.Socket, request, archive, stdout, stderr)
+	code, err := control.CallConfirm(options.Socket, request, archive, stdout, stderr, options.confirm(stderr))
 	if err != nil {
 		text.Printf(stderr, "swaplive: %v\n", err)
 
@@ -152,4 +155,23 @@ func (a *archive) Read(p []byte) (int, error) {
 	}
 
 	return n, err //nolint:wrapcheck // io.EOF has to stay as it is
+}
+
+const pause = 700 * time.Millisecond
+
+// confirm writes a line to the pusher and then looks whether git, which relays it, is still there.
+// When the connection is gone git ends on that write, and the hook has lost its parent.
+func (o *Options) confirm(stderr io.Writer) func() bool {
+	parent := os.Getppid()
+
+	return func() bool {
+		text.Println(stderr, "all checks passed, switching now")
+		time.Sleep(pause)
+
+		if o.Listening != nil {
+			return o.Listening()
+		}
+
+		return os.Getppid() == parent
+	}
 }

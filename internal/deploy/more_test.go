@@ -2,6 +2,7 @@ package deploy_test
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -86,8 +87,8 @@ func TestSettingsMakeAReleaseAndGoBackWithTheCode(t *testing.T) { //nolint:cyclo
 		t.Errorf("going back kept the new settings: %q", body)
 	}
 
-	if err := w.engine.Change(context.Background(), "shop", "DB_PASSWORD", nil, "swaplive", rep); err != nil {
-		t.Fatalf("unset: %v", err)
+	if err := w.engine.Change(context.Background(), "shop", "DB_PASSWORD", nil, "swaplive", rep); err == nil {
+		t.Fatal("after going back the setting is gone, so unsetting it has to say so")
 	}
 
 	if err := w.engine.Change(context.Background(), "shop", "NOPE", nil, "swaplive", rep); err == nil {
@@ -273,11 +274,11 @@ func TestAppsAreAddedAndRemovedOnlyWhenTheyAreOurs(t *testing.T) { //nolint:cycl
 		t.Errorf("the foreign directory was touched: %v", err)
 	}
 
-	if err := w.engine.RemoveApp(ctx, "shop", "", &recorder{}); err == nil || !strings.Contains(err.Error(), "twice") {
+	if err := w.engine.RemoveApp(ctx, "shop", "", &recorder{}, false); err == nil || !strings.Contains(err.Error(), "twice") {
 		t.Errorf("an app was removed without the second word: %v", err)
 	}
 
-	if err := w.engine.RemoveApp(ctx, "shop", "shop", &recorder{}); err != nil {
+	if err := w.engine.RemoveApp(ctx, "shop", "shop", &recorder{}, false); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
@@ -301,11 +302,26 @@ func TestOtherFilesInAppsAreNotTouchedByRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := w.engine.RemoveApp(context.Background(), "shop", "shop", &recorder{}); err != nil {
+	if err := w.engine.RemoveApp(context.Background(), "shop", "shop", &recorder{}, false); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
 
 	if _, err := os.Stat(stranger); err != nil {
 		t.Errorf("a repository that swaplive did not mark was removed: %v", err)
+	}
+}
+
+func TestACommitThatClaimsToBeHugeIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+
+	var header bytes.Buffer
+
+	writer := tar.NewWriter(&header)
+	ignore.Err(writer.WriteHeader(&tar.Header{Name: "big", Mode: 0o644, Size: 5 << 30, Typeflag: tar.TypeReg}))
+
+	if _, err := w.push(header.Bytes(), "hugehug"); err == nil || !strings.Contains(err.Error(), "more than") {
+		t.Errorf("error = %v", err)
 	}
 }

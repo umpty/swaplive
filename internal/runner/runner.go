@@ -21,6 +21,7 @@ type Job struct {
 	EnvFile   string
 	Env       map[string]string
 	Writable  []string
+	Hidden    []string
 	MemoryMax string
 	Timeout   time.Duration
 }

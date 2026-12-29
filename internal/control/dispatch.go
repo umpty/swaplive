@@ -9,7 +9,11 @@ import (
 	"github.com/umpty/swaplive/internal/deploy"
 )
 
-const hintLocal = "swaplive"
+const (
+	hintLocal     = "swaplive"
+	subAddWord    = "add"
+	subRemoveWord = "remove"
+)
 
 func (s *Server) run(ctx context.Context, request Request, body io.Reader, session *session) error { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
 	engine := s.Engine
@@ -20,7 +24,7 @@ func (s *Server) run(ctx context.Context, request Request, body io.Reader, sessi
 	case CmdBack:
 		return wrap(engine.Back(ctx, request.App, request.N, request.Anyway, requestHint(request), session))
 	case CmdReleases:
-		out, err := engine.Releases(request.App, request.JSON)
+		out, err := engine.Releases(request.App, request.JSON) //nolint:contextcheck // the context of the request is kept in the change
 
 		return reply(session, out, err)
 	case CmdLogs:
@@ -78,15 +82,19 @@ func (s *Server) env(ctx context.Context, request Request, session *session) err
 }
 
 func (s *Server) apps(ctx context.Context, request Request, session *session) error { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
+	if request.Remote && (request.Sub == subAddWord || request.Sub == subRemoveWord) {
+		return &deploy.UserError{Msg: "adding and removing apps is done as root on the server: swaplive apps " + request.Sub + " ..."}
+	}
+
 	switch request.Sub {
 	case "", "list":
-		out, err := s.Engine.ListApps()
+		out, err := s.Engine.ListApps() //nolint:contextcheck // the context of the request is kept in the change
 
 		return reply(session, out, err)
 	case "add":
 		return wrap(s.Engine.AddApp(ctx, request.App, request.Domains, request.Branch, session))
 	case "remove":
-		return wrap(s.Engine.RemoveApp(ctx, request.App, request.Key, session))
+		return wrap(s.Engine.RemoveApp(ctx, request.App, request.Key, session, request.Delete))
 	default:
 		return &deploy.UserError{Msg: "apps takes list, add or remove"}
 	}

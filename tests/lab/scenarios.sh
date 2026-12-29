@@ -239,6 +239,7 @@ s_cut() {
     local now; now=$(say shop.test); local live; live=$($SL releases shop | awk '$1 == "*" {print $5}')
     echo "cut at '$marker': served $now, was $old, live release line subject: $($SL releases shop | awk '$1 == "*"')"
     check "cut at $marker: either the old or the new, never half" test "$now" = "$old" -o "$now" = "c-${marker// /}"
+    case "$marker" in building|"built in"|"started on trial") check "cut at $marker: the push was not switched" test "$now" = "$old" ;; esac
     check "cut at $marker: one unit runs" test "$(systemctl list-units --plain --no-legend 'swaplive-shop.*' | wc -l)" -eq 1
     check "cut at $marker: nothing half on disk" test -z "$(grep -L '"status":"\(live\|old\)"' /var/lib/swaplive/apps/shop/releases/*/meta.json)"
     git push live main > /dev/null 2>&1 || true
@@ -309,7 +310,7 @@ s_readme() {
   printf 'build = "go build -o app ."\nstart = "./app"\ncheck = "/health"\n' > ship.toml
   git init -q && git add -A && git commit -qm "Add coupons" && git remote add live "ship@$ip:shop"
   git push live main 2>&1 | tee "$WORK/readme-push.out"; check "README: git push" test "${PIPESTATUS[0]}" -eq 0
-  check "README: the push output has the shape of the example" contains "$(cat "$WORK/readme-push.out")" "switched. 0 requests failed."
+  check "README: the push output has the shape of the example" contains "$(cat "$WORK/readme-push.out")" "switched. 0 requests failed so far."
   echo v2 > version.txt; git commit -qam "Fix address form"; git push live main > "$WORK/readme-push2.out" 2>&1
   check "README: the second push prints the back command" contains "$(cat "$WORK/readme-push2.out")" "Back with: ssh ship@$ip back shop"
   ssh "ship@$ip" releases shop; check "README: releases" test $? -eq 0
@@ -325,6 +326,100 @@ s_readme() {
   check "README: --help exits 0" swaplive --help > /dev/null
   swaplive nonsense 2> /dev/null; check "README: wrong usage exits 2" test $? -eq 2
   swaplive --version
+}
+
+s_port() {
+  systemctl disable --now swaplive.socket swaplive.service 2> /dev/null; sleep 1
+  python3 -m http.server 80 --bind 0.0.0.0 > /dev/null 2>&1 &
+  local holder=$!; sleep 1
+  out=$($SL install --key /root/.ssh/id_ed25519.pub 2>&1); local code=$?
+  echo "$out"
+  check "install refuses when port 80 is held" test $code -ne 0
+  check "it names the program" contains "$out" "python3"
+  check "it names the way out" contains "$out" "--http 127.0.0.1:8080"
+  check "nothing was enabled" test "$(systemctl is-enabled swaplive.socket 2>&1)" != enabled
+  check "the other program still answers" test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/)" = 200
+  kill $holder
+  sleep 1
+  $SL install --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1; check "install works when the port is free again" test $? -eq 0
+  sleep 3
+}
+
+s_keeps() {
+  $SL install --http 127.0.0.1:8081 --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1; check "install on an own port" test $? -eq 0
+  sleep 3
+  $SL install --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1; check "update without options" test $? -eq 0
+  sleep 3
+  check "the update kept the own port" contains "$(cat /var/lib/swaplive/config.json)" "127.0.0.1:8081"
+  check "sites answer on the own port after the update" test "$(curl -s -H 'Host: shop.test' http://127.0.0.1:8081/)" = "$(say shop.test)" -o -n "$(curl -s -H 'Host: shop.test' http://127.0.0.1:8081/)"
+  systemctl restart swaplive.service; sleep 3
+  check "and after a restart" test -n "$(curl -s -H 'Host: shop.test' http://127.0.0.1:8081/)"
+  $SL install --http :80 --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1; sleep 3
+}
+
+s_lost() {
+  cd "$WORK/shop" || exit 1
+  commit l1; push
+  local unit; unit=$(systemctl list-units --plain --no-legend --state=active 'swaplive-shop.*' | awk '{print $1}' | head -1)
+  systemctl stop "$unit"
+  check "a stopped release shows as not running" contains "$($SL apps)" "not running"
+  for _ in $(seq 1 30); do [ "$(say shop.test)" = l1 ] && break; sleep 1; done
+  check "the server starts it again by itself" test "$(say shop.test)" = l1
+  unit=$(systemctl list-units --plain --no-legend --state=active 'swaplive-shop.*' | awk '{print $1}' | head -1)
+  systemctl kill --signal=KILL "$unit"; sleep 8
+  check "a killed application is started again" test "$(say shop.test)" = l1
+}
+
+s_migration() {
+  cd "$WORK/shop" || exit 1
+  commit m1; push
+  sed -i 's/^drain.*/&\nmigrate = "touch $DATA_DIR\/migrated"/' ship.toml; commit m2 exit "Migrates and then fails"; push
+  check "the push with a failing start is refused" test $? -ne 0
+  check "it says the migration did run" contains "$PUSH" "migration step did run"
+  out=$($SL back shop 2>&1); local code=$?
+  check "going back after it asks for the second word" test $code -ne 0
+  check "and says the data does not go back" contains "$out" "data does not go back"
+  sed -i '/^migrate/d' ship.toml
+}
+
+s_settings() {
+  cd "$WORK/shop" || exit 1
+  commit s0; push
+  printf %s "the good value" | ssh_ship env shop set API_KEY > /dev/null
+  printf %s "the wrong value" | ssh_ship env shop set API_KEY > /dev/null
+  $SL back shop > /dev/null
+  commit s1; push
+  check "the rolled back setting does not return with the next push" test "$(say shop.test '/env?name=API_KEY' | tr ' ' _)" = the_good_value
+  check "logs hide a value that was set once" absent "$($SL logs shop)" "the wrong value"
+  cat > ship.toml <<'TOML'
+build = "go build -o app app.go && test -z \"$(cat ../env.json ../../*/env.json ../../settings.json 2>/dev/null)\""
+start = "./app"
+check = "/health"
+check_timeout = 8
+drain = 10
+TOML
+  commit s2; push; check "the build sees no settings of any release" test $? -eq 0
+  echo "$PUSH" | tail -2
+}
+
+s_remove() {
+  check "apps remove is refused over ssh" contains "$(ssh_ship apps remove other other 2>&1)" "as root on the server"
+  check "apps add is refused over ssh" contains "$(ssh_ship apps add x x.test 2>&1)" "as root on the server"
+  echo precious > /var/lib/swaplive/apps/other/data/customers.db
+  $SL apps remove other other > /dev/null; check "remove on the server" test $? -eq 0
+  check "a copy of the data was kept" test -n "$(ls /var/lib/swaplive/removed/other-*/customers.db 2> /dev/null)"
+}
+
+s_damaged() {
+  cp /var/lib/swaplive/apps/shop/app.json "$WORK/app.json.keep"
+  : > /var/lib/swaplive/apps/shop/app.json
+  $SL apps add third third.test > /dev/null 2>&1
+  systemctl restart swaplive.service; sleep 4
+  check "the list names the damaged app and still lists the others" contains "$($SL apps)" "damaged"
+  check "another app keeps answering" test -n "$(say third.test)" -o "$(curl -s -o /dev/null -w %{http_code} -H 'Host: third.test' http://127.0.0.1/)" = 503
+  cp "$WORK/app.json.keep" /var/lib/swaplive/apps/shop/app.json
+  systemctl restart swaplive.service; sleep 6
+  check "the repaired app answers again" test -n "$(say shop.test)"
 }
 
 main() {

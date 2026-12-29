@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,6 +27,7 @@ const (
 	unitDir     = "/etc/systemd/system"
 	modeProgram = 0o755
 	modePublic  = 0o644
+	modeRoot    = 0o711
 	marker      = "# managed by swaplive, changes are overwritten by swaplive install"
 )
 
@@ -33,6 +36,8 @@ type Options struct {
 	server.Config
 
 	UnitDir string
+	// NoHTTPS turns https off on an update. Without it an update keeps what was chosen before.
+	NoHTTPS bool
 
 	Keys []string
 	Out  io.Writer
@@ -98,13 +103,17 @@ func Run(ctx context.Context, options *Options) error {
 		return refuse("this machine does not run systemd")
 	}
 
-	options.Defaults()
-
-	if err := options.Validate(); err != nil {
+	if err := prepare(ctx, options); err != nil {
 		return err
 	}
 
 	if err := claimRoot(options); err != nil {
+		return err
+	}
+
+	previous := ignore.Val(os.ReadFile(server.ConfigPath(options.Root)))
+
+	if err := saveConfig(options); err != nil {
 		return err
 	}
 
@@ -114,11 +123,15 @@ func Run(ctx context.Context, options *Options) error {
 	}
 
 	changed, err := install(options, owner) //nolint:contextcheck // the context of the request is kept in the change
-	if err != nil {
-		return err
+	if err == nil {
+		err = start(ctx, options, changed)
 	}
 
-	return start(ctx, options, changed)
+	if err != nil && len(previous) > 0 {
+		ignore.Err(os.WriteFile(server.ConfigPath(options.Root), previous, modePublic)) //nolint:gosec // the config holds no secret
+	}
+
+	return err
 }
 
 func install(options *Options, owner account) (bool, error) {
@@ -134,12 +147,7 @@ func install(options *Options, owner account) (bool, error) {
 		return false, err
 	}
 
-	changed, err := writeUnits(options)
-	if err != nil {
-		return false, err
-	}
-
-	return changed, saveConfig(options)
+	return writeUnits(options)
 }
 
 func claimRoot(options *Options) error {
@@ -279,6 +287,10 @@ func saveConfig(options *Options) error {
 		return fmt.Errorf("encode config: %w", err)
 	}
 
+	if err := os.MkdirAll(options.Root, modeRoot); err != nil { //nolint:gosec // the app users pass through this directory
+		return fmt.Errorf("create %s: %w", options.Root, err)
+	}
+
 	path := server.ConfigPath(options.Root)
 	if err := os.WriteFile(path+".new", data, modePublic); err != nil { //nolint:gosec // the config holds no secret
 		return fmt.Errorf("write config: %w", err)
@@ -286,6 +298,126 @@ func saveConfig(options *Options) error {
 
 	if err := os.Rename(path+".new", path); err != nil {
 		return fmt.Errorf("replace config: %w", err)
+	}
+
+	return nil
+}
+
+// Inherit fills what was not given from the configuration of an earlier installation.
+func (o *Options) Inherit(old *server.Config) {
+	take := func(value *string, earlier string) {
+		if *value == "" {
+			*value = earlier
+		}
+	}
+
+	take(&o.Root, old.Root)
+	take(&o.Bin, old.Bin)
+	take(&o.Socket, old.Socket)
+	take(&o.ShipUser, old.ShipUser)
+	take(&o.HTTP, old.HTTP)
+	take(&o.HTTPS, old.HTTPS)
+	take(&o.AcmeCA, old.AcmeCA)
+	take(&o.Email, old.Email)
+	take(&o.AcmeRoot, old.AcmeRoot)
+
+	if o.NoHTTPS {
+		o.HTTPS = ""
+	}
+}
+
+// preCheck looks at everything that can be looked at before the first change.
+func preCheck(options *Options) error {
+	path := filepath.Join(options.Root, "ship", ".ssh", "authorized_keys")
+
+	lines, err := readKeys(path)
+	if err != nil {
+		return err
+	}
+
+	_, err = withKeys(lines, options)
+
+	return err
+}
+
+func activeSocket(ctx context.Context) bool {
+	return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", socketName).Run() == nil
+}
+
+// checkPorts refuses when another program holds a port that swaplive is to listen on. Addresses in held are swaplive's own.
+func checkPorts(options *Options, held []string, holder func(string) string) error {
+	for _, addr := range []string{options.HTTP, options.HTTPS} {
+		if addr == "" || slices.Contains(held, addr) {
+			continue
+		}
+
+		listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+		if err == nil {
+			ignore.Err(listener.Close())
+
+			continue
+		}
+
+		name := holder(addr)
+		if name == "" {
+			name = "another program"
+		}
+
+		return refuse("%s is in use by %s. swaplive does not take a port that another program has, and nothing was installed or enabled. Either let %s stay and run swaplive behind it (install with --http 127.0.0.1:8080 and send that server's traffic for the sites there), or stop it yourself and run install again",
+			addr, name, name)
+	}
+
+	return nil
+}
+
+var psUsers = regexp.MustCompile(`users:\(\("([^"]+)"`)
+
+func holderIn(output string) string {
+	if match := psUsers.FindStringSubmatch(output); match != nil {
+		return match[1]
+	}
+
+	return ""
+}
+
+func portHolder(addr string) string {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+
+	out, err := exec.CommandContext(context.Background(), "ss", "-H", "-ltnp", "sport = :"+port).Output() //nolint:gosec // the port comes from our own address
+	if err != nil {
+		return ""
+	}
+
+	return holderIn(string(out))
+}
+
+// prepare reads the earlier installation and looks at everything that can be looked at before the first change.
+func prepare(ctx context.Context, options *Options) error {
+	var held []string
+
+	if old, err := server.LoadConfig(options.Root); err == nil {
+		options.Inherit(&old)
+
+		if activeSocket(ctx) {
+			held = []string{old.HTTP, old.HTTPS}
+		}
+	}
+
+	options.Defaults()
+
+	if err := options.Validate(); err != nil {
+		return err
+	}
+
+	if err := preCheck(options); err != nil {
+		return err
+	}
+
+	if err := checkPorts(options, held, portHolder); err != nil { //nolint:contextcheck // the context of the request is kept in the change
+		return err
 	}
 
 	return nil
