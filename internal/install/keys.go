@@ -5,12 +5,15 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/server"
 )
 
 const keysMarker = "# placed by swaplive, keys are added below by swaplive install"
@@ -102,7 +105,7 @@ func withKeys(lines []string, options *Options) ([]string, error) {
 
 		if !known[key.Blob] {
 			known[key.Blob] = true
-			lines = append(lines, fmt.Sprintf(`command="%s shell --root %s",restrict %s %s %s`, options.Bin, options.Root, key.Type, key.Blob, key.Comment))
+			lines = append(lines, KeyLine(options, key))
 		}
 	}
 
@@ -138,4 +141,37 @@ func readKeys(path string) ([]string, error) {
 	}
 
 	return lines, nil
+}
+
+// KeyLine is the line of authorized_keys for a key: a fixed command, and for a key of one application that name too.
+func KeyLine(options *Options, key Key) string {
+	app := ""
+	if options.KeyApp != "" {
+		app = " --app " + options.KeyApp
+	}
+
+	return fmt.Sprintf(`command="%s shell --root %s%s",restrict %s %s %s`, options.Bin, options.Root, app, key.Type, key.Blob, key.Comment)
+}
+
+// AddKeysTo adds keys to the server that is installed in root, for one application or for all.
+func AddKeysTo(root string, lines []string, app string) error {
+	config, err := server.LoadConfig(root)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	if app != "" {
+		if _, statErr := os.Stat(filepath.Join(root, "apps", app)); statErr != nil {
+			return refuse("there is no app %s", app)
+		}
+	}
+
+	found, err := user.Lookup(config.ShipUser)
+	if err != nil {
+		return fmt.Errorf("look up %s: %w", config.ShipUser, err)
+	}
+
+	options := &Options{Config: config, Keys: lines, KeyApp: app}
+
+	return addKeys(options, account{ignore.Val(strconv.Atoi(found.Uid)), ignore.Val(strconv.Atoi(found.Gid))})
 }

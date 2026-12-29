@@ -22,10 +22,13 @@ const (
 	defaultBuild   = 600
 	defaultMemory  = "1G"
 	maxSeconds     = 3600
+	maxKeep        = 100
 )
 
 // ErrConfig is wrapped by every complaint about ship.toml.
 var ErrConfig = errors.New("ship.toml")
+
+var settingName = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 
 var memory = regexp.MustCompile(`^[1-9]\d{0,5}[MG]$`)
 
@@ -39,6 +42,9 @@ type Config struct {
 	Drain        int    `json:"drain"         toml:"drain"`
 	BuildTimeout int    `json:"build_timeout" toml:"build_timeout"`
 	BuildMemory  string `json:"build_memory"  toml:"build_memory"`
+	Keep         int    `json:"keep"          toml:"keep"`
+	// BuildEnv names the settings that the build may see. The build sees no other.
+	BuildEnv []string `json:"build_env" toml:"build_env"`
 }
 
 // Parse reads and validates the content of a ship.toml.
@@ -55,7 +61,7 @@ func Parse(data []byte) (Config, error) {
 	}
 
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
-		return Config{}, fmt.Errorf("%w: unknown key %q, known are build, start, check, migrate, check_timeout, drain, build_timeout, build_memory", ErrConfig, unknown[0].String())
+		return Config{}, fmt.Errorf("%w: unknown key %q, known are build, start, check, migrate, check_timeout, drain, build_timeout, build_memory, keep, build_env", ErrConfig, unknown[0].String())
 	}
 
 	config.defaults()
@@ -89,13 +95,23 @@ func (c *Config) defaults() {
 	}
 }
 
-func (c *Config) validate() error {
+func (c *Config) validate() error { //nolint:cyclop // one check after the other
 	if strings.TrimSpace(c.Start) == "" {
 		return fmt.Errorf("%w: start is missing, it is the command that runs the application and listens on $PORT", ErrConfig)
 	}
 
 	if err := c.validateText(); err != nil {
 		return err
+	}
+
+	for _, name := range c.BuildEnv {
+		if !settingName.MatchString(name) {
+			return fmt.Errorf("%w: build_env names %q, which is not the name of a setting (capital letters, digits, underscores)", ErrConfig, name)
+		}
+	}
+
+	if c.Keep < 0 || c.Keep > maxKeep {
+		return fmt.Errorf("%w: keep must be between 1 and %d releases", ErrConfig, maxKeep)
 	}
 
 	for name, seconds := range map[string]int{"check_timeout": c.CheckTimeout, "drain": c.Drain, "build_timeout": c.BuildTimeout} {

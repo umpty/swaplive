@@ -37,10 +37,13 @@ const help = usage + `
 Commands for the owner of the server, as root:
   install [--key FILE] [--no-https] [--drain SECONDS] [--user NAME] [--root DIR] [--http ADDR] [--https ADDR]
           [--acme-ca URL] [--acme-email ADDRESS] [--acme-root FILE]
-  apps [list | add APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
+  keys add --key FILE (--app NAME | --all)
+  uninstall [--yes] [--delete-data]
+  apps [list | add APP DOMAIN... | domain APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
 
 Commands that also work over ssh as the deploy user:
   releases APP [--json]
+  status APP
   back APP [N] [anyway]
   logs APP [N]
   env APP list | set KEY | unset KEY    (set reads the value from standard input)
@@ -100,7 +103,7 @@ func Run(args []string, env Env) int {
 	return max(code, ExitFailure)
 }
 
-func dispatch(args []string, socket string, env Env) (int, error) {
+func dispatch(args []string, socket string, env Env) (int, error) { //nolint:cyclop // one switch over the commands
 	switch args[0] {
 	case "-h", "--help", "help":
 		text.Print(env.Stdout, help)
@@ -120,6 +123,10 @@ func dispatch(args []string, socket string, env Env) (int, error) {
 		return runCommand(args[1:], env)
 	case "install":
 		return runInstall(args[1:], env)
+	case "keys":
+		return runKeys(args[1:], env)
+	case "uninstall":
+		return runUninstall(args[1:], env)
 	default:
 		return admin(args, socket, env)
 	}
@@ -340,6 +347,7 @@ func readValue(stdin io.Reader) (string, error) {
 func shell(args []string, env Env) (int, error) {
 	flags := newFlags("shell")
 	root := flags.String("root", server.DefaultRoot, "")
+	app := flags.String("app", "", "")
 
 	if _, err := parse(flags, args, 0); err != nil {
 		return ExitUsage, err
@@ -355,6 +363,10 @@ func shell(args []string, env Env) (int, error) {
 	command, err := sshcmd.Parse(original)
 	if err != nil {
 		return ExitUsage, fmt.Errorf("%w", err)
+	}
+
+	if refused := sshcmd.Allowed(&command, *app); refused != nil {
+		return ExitUsage, fmt.Errorf("%w", refused)
 	}
 
 	config, err := server.LoadConfig(*root)
@@ -398,4 +410,76 @@ func lookGit() (string, error) {
 	}
 
 	return "", ErrNoGit
+}
+
+func runKeys(args []string, env Env) (int, error) {
+	if len(args) == 0 || args[0] != "add" {
+		return ExitUsage, fmt.Errorf("%w: keys add --key FILE (--app NAME | --all)", ErrUsage)
+	}
+
+	flags := newFlags("keys")
+	root := flags.String("root", server.DefaultRoot, "")
+	app := flags.String("app", "", "")
+	all := flags.Bool("all", false, "")
+
+	var files keyFiles
+
+	flags.Var(&files, "key", "")
+
+	if _, err := parse(flags, args[1:], 0); err != nil {
+		return ExitUsage, err
+	}
+
+	if (*app == "") == !*all || len(files) == 0 {
+		return ExitUsage, fmt.Errorf("%w: say --key FILE and either --app NAME for a key of one application or --all for a key that may do everything", ErrUsage)
+	}
+
+	var lines []string
+
+	for _, path := range files {
+		more, err := readKeyFile(path, env.Stdin)
+		if err != nil {
+			return ExitFailure, err
+		}
+
+		lines = append(lines, more...)
+	}
+
+	if err := install.AddKeysTo(*root, lines, *app); err != nil {
+		return ExitFailure, fmt.Errorf("%w", err)
+	}
+
+	text.Println(env.Stdout, "keys added")
+
+	return ExitOK, nil
+}
+
+func runUninstall(args []string, env Env) (int, error) {
+	flags := newFlags("uninstall")
+	root := flags.String("root", server.DefaultRoot, "")
+	yes := flags.Bool("yes", false, "")
+	deleteData := flags.Bool("delete-data", false, "")
+
+	if _, err := parse(flags, args, 0); err != nil {
+		return ExitUsage, err
+	}
+
+	plan, err := install.UninstallPlan(*root, *deleteData)
+	if err != nil {
+		return ExitFailure, fmt.Errorf("%w", err)
+	}
+
+	for _, line := range plan {
+		text.Println(env.Stdout, "  "+line)
+	}
+
+	if !*yes {
+		return ExitFailure, fmt.Errorf("%w: this removes swaplive and its apps as listed. Run it again with --yes to do it", ErrUsage)
+	}
+
+	if err := install.Uninstall(context.Background(), *root, *deleteData, env.Stdout); err != nil {
+		return ExitFailure, fmt.Errorf("%w", err)
+	}
+
+	return ExitOK, nil
 }

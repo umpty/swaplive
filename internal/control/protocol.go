@@ -26,6 +26,7 @@ const (
 	CmdLogs     = "logs"
 	CmdEnv      = "env"
 	CmdApps     = "apps"
+	CmdStatus   = "status"
 )
 
 // Request is what a client asks for, in the first line it sends.

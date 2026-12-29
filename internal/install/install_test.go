@@ -12,6 +12,7 @@ import (
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/install"
 	"github.com/umpty/swaplive/internal/server"
+	"github.com/umpty/swaplive/internal/state"
 )
 
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dutJzQVa5 me@laptop"
@@ -398,5 +399,81 @@ func TestSmallHelpersOfTheInstallation(t *testing.T) {
 
 	if install.CanHandOverNow() || install.ActiveSocketNow() {
 		t.Skip("swaplive runs on this machine")
+	}
+}
+
+func TestAKeyOfOneApplicationNamesItInItsLine(t *testing.T) {
+	t.Parallel()
+
+	o := options(t)
+	parsed := ignore.Val(install.ParseKey(key))
+
+	if line := install.KeyLine(&o, parsed); strings.Contains(line, "--app") {
+		t.Errorf("a key for all names an app: %s", line)
+	}
+
+	o.KeyApp = "shop"
+	if line := install.KeyLine(&o, parsed); !strings.Contains(line, "shell --root "+o.Root+" --app shop\",restrict ssh-ed25519") {
+		t.Errorf("line = %s", line)
+	}
+
+	if err := install.AddKeysTo(t.TempDir(), []string{key}, "shop"); err == nil {
+		t.Error("keys were added to a root that is not an installation")
+	}
+}
+
+func TestRemovingSwaplivePlansWhatItRemovesAndKeeps(t *testing.T) {
+	t.Parallel()
+
+	o := options(t)
+	ignore.Err(install.LayoutFor(&o))
+	ignore.Err(install.SaveConfigFor(&o))
+	store := state.Open(o.Root, nil)
+	ignore.Err(store.AddApp(&state.App{Name: "shop", User: "sl-shop", UID: -1, GID: -1}))
+
+	plan := strings.Join(ignore.Val(install.UninstallPlan(o.Root, false)), "\n")
+	for _, want := range []string{"stop shop and remove its user sl-shop", "remove the user ship", "is kept in a directory"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("plan lacks %q:\n%s", want, plan)
+		}
+	}
+
+	if plan := strings.Join(ignore.Val(install.UninstallPlan(o.Root, true)), "\n"); !strings.Contains(plan, "DELETED") {
+		t.Errorf("deleting is not said:\n%s", plan)
+	}
+
+	if _, err := install.UninstallPlan(t.TempDir(), false); err == nil {
+		t.Error("a plan for a root that is not an installation")
+	}
+}
+
+func TestTheDataOfAnAppIsMovedAndNothingIsSaidOfAnAppWithoutData(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+
+	if err := os.MkdirAll(data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	ignore.Err(os.WriteFile(filepath.Join(data, "customers.db"), []byte("rows"), 0o600))
+
+	if err := install.KeepData(data, filepath.Join(dir, "kept", "shop")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ignore.Val(os.ReadFile(filepath.Join(dir, "kept", "shop", "customers.db"))); string(got) != "rows" { //nolint:gosec // a test that reads its own files
+		t.Errorf("kept = %q", got)
+	}
+
+	if err := install.KeepData(filepath.Join(dir, "none"), filepath.Join(dir, "kept", "other")); err != nil {
+		t.Errorf("an app without data: %v", err)
+	}
+
+	if os.Geteuid() != 0 {
+		if err := install.Uninstall(context.Background(), dir, false, os.Stderr); !errors.Is(err, install.ErrInstall) {
+			t.Errorf("uninstall by an ordinary user: %v", err)
+		}
 	}
 }

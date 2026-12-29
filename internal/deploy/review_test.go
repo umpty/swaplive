@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/deploy"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
@@ -319,5 +320,100 @@ func TestTheRepositoryBelongsToTheUserThatReceivesPushes(t *testing.T) {
 	hook := ignore.Val(os.ReadFile(filepath.Join(w.store.RepoDir("other"), "hooks", "pre-receive")))
 	if !strings.Contains(string(hook), "--socket '/run/x'") || !strings.Contains(string(hook), "placed by swaplive") {
 		t.Errorf("hook:\n%s", hook)
+	}
+}
+
+func TestTheListShowsWhyACertificateFails(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	book := certstate.Open(filepath.Join(w.store.Root(), "certstate.json"), time.Now)
+	ignore.Err(book.Failed("shop.test", "the name does not lead here\nyet"))
+
+	list := ignore.Val(w.engine.ListApps())
+	if !strings.Contains(list, "shop.test: certificate failing (1 tries)") || !strings.Contains(list, "the name does not lead here") {
+		t.Errorf("list:\n%s", list)
+	}
+
+	ignore.Err(book.Obtained("shop.test"))
+
+	if list := ignore.Val(w.engine.ListApps()); !strings.Contains(list, "certificate ok") {
+		t.Errorf("list after success:\n%s", list)
+	}
+}
+
+func TestHowManyReleasesAreKeptIsASettingOfTheRepository(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+
+	for _, version := range []string{"v1", "v2", "v3", "v4"} {
+		if _, err := w.push(runnertest.Commit(version, good, "keep = 3"), "abcdefg"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := len(ignore.Val(w.store.Releases("shop"))); got != 3 {
+		t.Errorf("%d releases kept, want 3", got)
+	}
+}
+
+func TestTheDomainsOfAnAppCanBeChanged(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.addApp("other", "other.test")
+
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"shop.test", "www.shop.test"}, &recorder{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, body := w.get("www.shop.test", "/"); code != http.StatusOK || body != "v1" {
+		t.Errorf("the new name answers %d %q", code, body)
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"other.test"}, &recorder{}); err == nil {
+		t.Error("a domain of another app was taken")
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"Bad Name"}, &recorder{}); err == nil {
+		t.Error("a bad name was taken")
+	}
+
+	if code, _ := w.get("shop.test", "/"); code != http.StatusOK {
+		t.Error("a refused change took the old name away")
+	}
+}
+
+func TestTheBuildSeesOnlyTheSettingsThatAreMarkedForIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	token, other := "abc-token", "def-other"
+
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	ignore.Err(w.engine.Change(ctx, "shop", "NPM_TOKEN", &token, "swaplive", &recorder{}))
+	ignore.Err(w.engine.Change(ctx, "shop", "DB_PASSWORD", &other, "swaplive", &recorder{}))
+
+	build := `build = "test \"$NPM_TOKEN\" = abc-token && test -z \"$DB_PASSWORD\" && test -e ../build-env.json"` + "\nbuild_env = [\"NPM_TOKEN\"]"
+	if rep, err := w.push(runnertest.Commit("v2", good, build), "bcdefgh"); err != nil {
+		t.Fatalf("the build did not see the marked setting, or saw another: %v\n%s", err, rep.text())
+	}
+
+	app := ignore.Val(w.store.App("shop"))
+	if _, err := os.Stat(filepath.Join(w.store.ReleaseDir("shop", app.Live.N), "build-env.json")); err == nil {
+		t.Error("the settings for the build stay on disk after the build")
+	}
+
+	if _, err := w.push(runnertest.Commit("v3", good, `build = "test -z \"$NPM_TOKEN\""`), "cdefghi"); err != nil {
+		t.Errorf("a build that marked nothing saw a setting: %v", err)
 	}
 }

@@ -31,6 +31,10 @@ func (s *Server) run(ctx context.Context, request Request, body io.Reader, sessi
 		out, err := engine.Logs(ctx, request.App, request.N)
 
 		return reply(session, out, err)
+	case CmdStatus:
+		out, err := engine.Status(request.App) //nolint:contextcheck // the context of the request is kept in the change
+
+		return reply(session, out, err)
 	case CmdEnv:
 		return s.env(ctx, request, session)
 	case CmdApps:
@@ -82,7 +86,7 @@ func (s *Server) env(ctx context.Context, request Request, session *session) err
 }
 
 func (s *Server) apps(ctx context.Context, request Request, session *session) error { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
-	if request.Remote && (request.Sub == subAddWord || request.Sub == subRemoveWord) {
+	if request.Remote && (request.Sub == subAddWord || request.Sub == subRemoveWord || request.Sub == "domain") {
 		return &deploy.UserError{Msg: "adding and removing apps is done as root on the server: swaplive apps " + request.Sub + " ..."}
 	}
 
@@ -93,6 +97,8 @@ func (s *Server) apps(ctx context.Context, request Request, session *session) er
 		return reply(session, out, err)
 	case "add":
 		return wrap(s.Engine.AddApp(ctx, request.App, request.Domains, request.Branch, session))
+	case "domain":
+		return wrap(s.Engine.SetDomains(request.App, request.Domains, session))
 	case "remove":
 		return wrap(s.Engine.RemoveApp(ctx, request.App, request.Key, session, request.Delete))
 	default:

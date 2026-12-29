@@ -50,6 +50,13 @@ var nameRule = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // ChownFunc changes the owner of a path; a negative number leaves it as it is.
 type ChownFunc func(path string, uid, gid int) error
 
+// Push says what became of a push.
+type Push struct {
+	Rev     string `json:"rev"`
+	Release int    `json:"release"`
+	Seen    bool   `json:"seen"`
+}
+
 // Instance is a running release.
 type Instance struct {
 	N    int    `json:"n"`
@@ -68,7 +75,9 @@ type App struct {
 	Next    int      `json:"next"`
 	Live    Instance `json:"live"`
 	// Migrated is the newest release whose migration step ran, also when that release was refused.
-	Migrated int       `json:"migrated"`
+	Migrated int `json:"migrated"`
+	// LastPush is the newest push that went live, and whether the person who pushed was there to the end.
+	LastPush Push      `json:"last_push"`
 	Created  time.Time `json:"created"`
 }
 
@@ -428,6 +437,21 @@ func (s *Store) SaveSettings(app string, values map[string]string) error {
 	}
 
 	return s.writeJSON(filepath.Join(s.AppDir(app), settings), values, filePerm, false)
+}
+
+// WriteBuildEnv writes the settings that the build may see, for the user of the app only.
+func (s *Store) WriteBuildEnv(app string, n int, values map[string]string) (string, error) {
+	state, err := s.App(app)
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(s.ReleaseDir(app, n), "build-env.json")
+	if err := s.writeJSON(path, values, secretPerm, false); err != nil {
+		return "", err
+	}
+
+	return path, s.chown(path, state.UID, state.GID)
 }
 
 // WriteEnv gives a release its own copy of the settings, readable by the user of the app only.

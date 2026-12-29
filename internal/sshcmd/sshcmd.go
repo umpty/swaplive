@@ -16,10 +16,11 @@ const subList = "list"
 
 // Usage lists what is allowed.
 const Usage = `releases APP [--json]
+status APP
 back APP [N] [anyway]
 logs APP [N]
 env APP list | set KEY | unset KEY
-apps [list | add APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
+apps [list | add APP DOMAIN... | domain APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
 git push to APP`
 
 // ErrRefused is wrapped by every refusal.
@@ -69,6 +70,8 @@ func request(words []string) (control.Request, error) {
 		return releases(words[1:])
 	case control.CmdBack:
 		return back(words[1:])
+	case control.CmdStatus:
+		return status(words[1:])
 	case control.CmdLogs:
 		return logs(words[1:])
 	case control.CmdEnv:
@@ -152,13 +155,15 @@ func env(args []string) (control.Request, error) {
 	return request, nil
 }
 
-func apps(args []string) (control.Request, error) {
+func apps(args []string) (control.Request, error) { //nolint:cyclop // one case for each form of the command
 	request := control.Request{Cmd: control.CmdApps, Sub: subList}
 
 	switch {
 	case len(args) == 0 || len(args) == 1 && args[0] == subList:
 	case len(args) >= 3 && args[0] == "add":
 		request.Sub, request.App, request.Domains = "add", args[1], args[2:]
+	case len(args) >= 3 && args[0] == "domain":
+		request.Sub, request.App, request.Domains = "domain", args[1], args[2:]
 	case len(args) >= minRemove && args[0] == "remove":
 		return removal(args)
 	default:
@@ -185,4 +190,30 @@ func removal(args []string) (control.Request, error) {
 	}
 
 	return request, nil
+}
+
+func status(args []string) (control.Request, error) {
+	if len(args) != 1 {
+		return control.Request{}, refuse()
+	}
+
+	return control.Request{Cmd: control.CmdStatus, App: args[0]}, nil
+}
+
+// Allowed says whether a key that belongs to one application may run the command. An empty app means a key for all.
+func Allowed(command *Command, app string) error {
+	if app == "" {
+		return nil
+	}
+
+	target := command.Git
+	if target == "" {
+		target = command.Request.App
+	}
+
+	if target != app || command.Request.Cmd == control.CmdApps {
+		return fmt.Errorf("%w: this key belongs to the application %s only", ErrRefused, app)
+	}
+
+	return nil
 }

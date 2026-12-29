@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/state"
 	"github.com/umpty/swaplive/internal/text"
 )
@@ -73,6 +74,8 @@ func (e *Engine) Releases(app string, asJSON bool) (string, error) { //nolint:re
 		return "no releases yet\n", nil
 	}
 
+	b.WriteString(pushNote(&current))
+
 	return b.String(), nil
 }
 
@@ -127,4 +130,49 @@ func (e *Engine) Logs(ctx context.Context, app string, lines int) (string, error
 	}
 
 	return e.Hide(app, data), nil
+}
+
+// RecordPush notes that the push of rev is live and whether its pusher was there when it ended.
+func (e *Engine) RecordPush(app, rev string, seen bool) {
+	current, err := e.Store.App(app)
+	if err != nil || current.Live.N == 0 {
+		return
+	}
+
+	if release, relErr := e.Store.Release(app, current.Live.N); relErr != nil || release.Rev != rev {
+		return
+	}
+
+	current.LastPush = state.Push{Rev: rev, Release: current.Live.N, Seen: seen}
+	ignore.Err(e.Store.SaveApp(&current, false))
+}
+
+func pushNote(app *state.App) string {
+	switch {
+	case app.LastPush.Rev == "":
+		return ""
+	case app.LastPush.Seen:
+		return fmt.Sprintf("last push %s: seen to its end\n", shortOf(app.LastPush.Rev))
+	default:
+		return fmt.Sprintf("last push %s: not seen to its end, the person who pushed was gone; it is live as release %d\n", shortOf(app.LastPush.Rev), app.LastPush.Release)
+	}
+}
+
+// Status says what is live and whether the last push was seen to its end.
+func (e *Engine) Status(app string) (string, error) {
+	current, err := e.Store.App(app)
+	if err != nil {
+		return "", fmt.Errorf("%w", err)
+	}
+
+	if current.Live.N == 0 {
+		return app + ": nothing is live yet\n", nil
+	}
+
+	running := "running"
+	if !e.Run.Active(context.Background(), current.Live.Unit) {
+		running = "not running"
+	}
+
+	return fmt.Sprintf("%s: release %d is live (%s)\n%s", app, current.Live.N, running, pushNote(&current)), nil
 }

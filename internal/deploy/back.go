@@ -19,6 +19,9 @@ func (e *Engine) Back(ctx context.Context, app string, target int, anyway bool, 
 
 	defer end()
 
+	// Whatever back used of the reserve is set aside again when it is done, and not before: its own writes need the room.
+	defer func() { ignore.Err(e.Store.EnsureReserve()) }()
+
 	c, err := e.newChange(ctx, app, rep, hint)
 	if err != nil {
 		return err

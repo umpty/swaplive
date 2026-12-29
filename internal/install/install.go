@@ -25,6 +25,7 @@ import (
 
 const (
 	unitDir     = "/etc/systemd/system"
+	serviceName = "swaplive.service"
 	modeProgram = 0o755
 	modePublic  = 0o644
 	modeRoot    = 0o711
@@ -38,6 +39,8 @@ type Options struct {
 	UnitDir string
 	// NoHTTPS turns https off on an update. Without it an update keeps what was chosen before.
 	NoHTTPS bool
+	// KeyApp makes the keys that are added belong to one application. Empty means all of them.
+	KeyApp string
 
 	Keys []string
 	Out  io.Writer

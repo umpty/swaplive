@@ -147,7 +147,7 @@ func TestEveryCommandWorksOverTheSocket(t *testing.T) { //nolint:cyclop // a tes
 	}
 
 	code, stdout, _ = r.call(t, control.Request{Cmd: control.CmdReleases, App: shopApp}, nil)
-	if code != 0 || strings.Count(stdout, "\n") != 2 {
+	if code != 0 || strings.Count(stdout, "\n") != 3 {
 		t.Errorf("releases: %d %q", code, stdout)
 	}
 
@@ -361,5 +361,36 @@ func TestAPusherWhoIsGoneDoesNotGiveTheGo(t *testing.T) {
 
 	if got := r.get(shopHost, "/"); got != "v1" {
 		t.Errorf("the push went live without the go of its pusher: %q", got)
+	}
+}
+
+func TestAPushThatWasNotSeenToItsEndIsSaidSo(t *testing.T) {
+	t.Parallel()
+
+	r := start(t)
+	r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil)
+	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: revA}, runnertest.Commit("v1", "ok"))
+
+	if _, stdout, _ := r.call(t, control.Request{Cmd: control.CmdStatus, App: shopApp}, nil); !strings.Contains(stdout, "seen to its end") || strings.Contains(stdout, "not seen") {
+		t.Errorf("status after a push that was seen: %q", stdout)
+	}
+
+	app := ignore.Val(r.store.App(shopApp))
+	app.LastPush = state.Push{Rev: "bbbbbbb", Release: app.Live.N, Seen: false}
+	ignore.Err(r.store.SaveApp(&app, false))
+
+	_, stdout, _ := r.call(t, control.Request{Cmd: control.CmdStatus, App: shopApp}, nil)
+	if !strings.Contains(stdout, "not seen to its end") || !strings.Contains(stdout, "bbbbbbb") {
+		t.Errorf("status after a push whose pusher left: %q", stdout)
+	}
+
+	_, stdout, _ = r.call(t, control.Request{Cmd: control.CmdReleases, App: shopApp}, nil)
+	if !strings.Contains(stdout, "not seen to its end") {
+		t.Errorf("releases says nothing: %q", stdout)
+	}
+
+	_, _, stderr := r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "ccccccc"}, runnertest.Commit("v3", "ok"))
+	if !strings.Contains(stderr, "last push") || !strings.Contains(stderr, "not seen to its end") {
+		t.Errorf("the next push does not say it: %q", stderr)
 	}
 }

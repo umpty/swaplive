@@ -97,7 +97,7 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 			return
 		}
 
-		srv := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeader, TLSConfig: secure}
+		srv := newServer(handler, secure)
 		servers = append(servers, srv)
 
 		wg.Go(func() {
@@ -274,4 +274,8 @@ func drain(config *Config) time.Duration {
 	}
 
 	return shutdownTimeout
+}
+
+func newServer(handler http.Handler, secure *tls.Config) *http.Server {
+	return &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeader, TLSConfig: secure}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/state"
 	"github.com/umpty/swaplive/internal/text"
@@ -54,7 +55,7 @@ func (e *Engine) checkDomains(name string, domains []string) error {
 		}
 
 		for _, other := range apps { //nolint:gocritic // the records are small and only read
-			if slices.Contains(other.Domains, domain) {
+			if other.Name != name && slices.Contains(other.Domains, domain) {
 				return failf("%s already belongs to %s", domain, other.Name)
 			}
 		}
@@ -263,6 +264,7 @@ func (e *Engine) ListApps() (string, error) {
 		}
 
 		text.Printf(&b, "%-24s  %-24s  %s\n", app.Name, live, strings.Join(app.Domains, ","))
+		e.certLines(&b, app)
 	}
 
 	if damaged != nil {
@@ -288,4 +290,50 @@ func (e *Engine) keepData(name string) (string, error) {
 	}
 
 	return target, nil
+}
+
+// certLines says, for every domain with a known state, how its certificate stands and why it fails.
+func (e *Engine) certLines(b *strings.Builder, app *state.App) {
+	book := certstate.Open(filepath.Join(e.Store.Root(), "certstate.json"), time.Now)
+
+	for _, domain := range app.Domains {
+		entry, known := book.Entry(domain)
+
+		switch {
+		case !known:
+		case entry.OK:
+			text.Printf(b, "  %s: certificate ok\n", domain)
+		default:
+			text.Printf(b, "  %s: certificate failing (%d tries), next try at %s: %s\n", domain, entry.Failures, entry.Next.Format("2006-01-02 15:04"), text.Clean(entry.Reason))
+		}
+	}
+}
+
+// SetDomains changes the domains of an app. The release that is live goes on without a restart.
+func (e *Engine) SetDomains(name string, domains []string, rep Reporter) error {
+	if err := e.checkDomains(name, domains); err != nil {
+		return err
+	}
+
+	end, err := e.begin(name, "changing its domains")
+	if err != nil {
+		return err
+	}
+
+	defer end()
+
+	app, err := e.Store.App(name)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	app.Domains = domains
+	if err := e.Store.SaveApp(&app, false); err != nil {
+		return failf("the domains were not saved: %v", err)
+	}
+
+	e.Router.Set(name, domains)
+	rep.Say(fmt.Sprintf("%s answers for %s now", name, strings.Join(domains, ", ")))
+
+	return nil
 }

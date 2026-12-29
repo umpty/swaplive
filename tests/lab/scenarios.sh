@@ -195,10 +195,16 @@ s_diskfull() {
   check "it says the disk is full" contains "$PUSH" "disk of the server is full"
   check "the old one still serves" test "$(say tiny.test)" = t3
   check "the reserve was not used up by a push" test -f /var/lib/swaplive/reserve
+  dd if=/dev/zero of=/var/lib/swaplive/filler2 bs=64k 2> /dev/null
   out=$($SL back tiny 2>&1); check "back works on a full disk" test $? -eq 0
   echo "$out" | tail -2
   check "back served the earlier release" test "$(say tiny.test)" = t2
   check "the state shows it" test "$($SL releases tiny | awk '$1 == "*" {print $2}')" -ge 1
+  check "the reserve is set aside again after back" test -f /var/lib/swaplive/reserve
+  rm -f /var/lib/swaplive/filler /var/lib/swaplive/filler2; dd if=/dev/zero of=/var/lib/swaplive/filler bs=64k 2> /dev/null
+  $SL back tiny 3 > /dev/null 2>&1; check "back works a second time on a full disk" test $? -eq 0
+  check "and the third time" test "$($SL back tiny 2 > /dev/null 2>&1; echo $?)" -eq 0
+  check "the third time served the release asked for" test "$(say tiny.test)" = t2
   rm -f /var/lib/swaplive/filler
 }
 
@@ -277,6 +283,17 @@ s_certs() {
   echo "serial $serial1 then $serial2"
   check "certificates are stored by swaplive only below its own directory" test -d /var/lib/swaplive/certs
   cd "$WORK/shop" || exit 1
+  $SL apps add nohere nohere.test > /dev/null
+  check "http for a name without a certificate is not sent to https" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nohere.test' http://127.0.0.1/)" != 308
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  local first; first=$($SL apps | grep -o 'failing ([0-9]* tries)')
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  apps_out=$($SL apps); echo "$apps_out"
+  check "the list says why the certificate fails" contains "$apps_out" "nohere.test: certificate failing"
+  check "the second visit did not ask the authority again" contains "$apps_out" "$first"
+  systemctl restart swaplive.service; sleep 3
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  check "the pause survives a restart" contains "$($SL apps)" "$first"
   commit tls1; push; check "a push still works with certificates" test "$(curl -s --cacert "$WORK/pebble-root.pem" https://shop.test/)" = tls1
 }
 
@@ -439,6 +456,71 @@ s_handover() {
   wait $dl
   check "the download that was running ended by itself, complete" test "$(stat -c %s "$WORK/dl.bin")" -eq 60000
   commit h2; push; check "a push works after the handover" test "$(say shop.test)" = h2
+}
+
+s_keysapp() {
+  ssh-keygen -q -t ed25519 -N "" -f /root/k2 < /dev/null > /dev/null
+  $SL keys add --key /root/k2.pub --app shop; check "keys add for one app" test $? -eq 0
+  $SL keys add --key /root/k2.pub 2> /dev/null; check "keys add without --app or --all is refused" test $? -ne 0
+  local k2="ssh -i /root/k2 -o IdentitiesOnly=yes -o BatchMode=yes ship@localhost"
+  check "a key of shop runs releases for shop" contains "$($k2 releases shop 2>&1)" "*"
+  check "it cannot touch another app" contains "$($k2 releases other 2>&1)" "belongs to the application shop only"
+  check "it cannot list the apps" contains "$($k2 apps 2>&1)" "belongs to the application shop only"
+  cd "$WORK/shop" || exit 1
+  commit k1
+  check "it cannot push to another app" contains "$(GIT_SSH_COMMAND='ssh -i /root/k2 -o IdentitiesOnly=yes' git push ship@localhost:other main 2>&1)" "belongs to the application shop only"
+  GIT_SSH_COMMAND='ssh -i /root/k2 -o IdentitiesOnly=yes' git push ship@localhost:shop main > /dev/null 2>&1; check "it can push to its own" test "$(say shop.test)" = k1
+}
+
+s_domain() {
+  $SL apps domain shop shop.test www.shop.test > /dev/null; check "domain change" test $? -eq 0
+  check "the new name answers" test -n "$(say www.shop.test)"
+  check "the old name still answers" test -n "$(say shop.test)"
+  check "domain change is refused over ssh" contains "$(ssh_ship apps domain shop x.test 2>&1)" "as root on the server"
+}
+
+s_status() {
+  out=$(ssh_ship status shop); echo "$out"
+  check "status says what is live" contains "$out" "is live (running)"
+  check "status says how the last push ended" contains "$out" "last push"
+}
+
+s_buildenv() {
+  cd "$WORK/shop" || exit 1
+  printf %s "token-value-1" | ssh_ship env shop set NPM_TOKEN > /dev/null
+  printf %s "password-value-2" | ssh_ship env shop set DB_PASSWORD > /dev/null
+  cat > ship.toml <<'TOML'
+build = "go build -o app app.go && test \"$NPM_TOKEN\" = token-value-1 && test -z \"$DB_PASSWORD\""
+build_env = ["NPM_TOKEN"]
+start = "./app"
+check = "/health"
+check_timeout = 8
+drain = 10
+keep = 2
+TOML
+  commit b1; push; check "the build saw the marked setting and not the other" test $? -eq 0
+  commit b2; push; commit b3; push
+  check "only two releases are kept" test "$($SL releases shop | wc -l)" -le 3
+  echo "$($SL releases shop)"
+}
+
+s_uninstall() {
+  python3 -m http.server 8081 --bind 127.0.0.1 > /dev/null 2>&1 &
+  local keepme=$!
+  echo precious > /var/lib/swaplive/apps/shop/data/customers.db
+  $SL uninstall > "$WORK/plan.out" 2>&1; check "uninstall without --yes does nothing" test $? -ne 0
+  check "it lists what it would do" contains "$(cat "$WORK/plan.out")" "remove the user ship"
+  check "and nothing was removed" test -d /var/lib/swaplive
+  $SL uninstall --yes; check "uninstall --yes" test $? -eq 0
+  check "the units are gone" test -z "$(ls /etc/systemd/system/swaplive* 2> /dev/null)"
+  check "the users are gone" test -z "$(getent passwd ship sl-shop sl-other)"
+  check "the directory is gone" test ! -e /var/lib/swaplive
+  check "the program is gone" test ! -e /usr/local/bin/swaplive
+  check "the data of the apps is kept" test -n "$(ls /var/lib/swaplive-kept-*/shop/customers.db 2> /dev/null)"
+  check "no unit of an app runs" test -z "$(systemctl list-units --plain --no-legend 'swaplive-*')"
+  check "the port is free again" python3 -c "import socket; s=socket.socket(); s.bind(('0.0.0.0',80))"
+  check "the other program was not touched" test "$(curl -s -o /dev/null -w %{http_code} http://127.0.0.1:8081/)" = 200
+  kill $keepme
 }
 
 main() {

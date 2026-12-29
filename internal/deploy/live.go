@@ -39,6 +39,10 @@ func (e *Engine) Deploy(ctx context.Context, app string, req Request, rep Report
 		return err
 	}
 
+	if note := pushNote(&c.app); c.app.LastPush.Rev != "" && !c.app.LastPush.Seen {
+		rep.Say(strings.TrimSpace(note))
+	}
+
 	if err := c.deploy(req); err != nil { //nolint:contextcheck // the context of the request is kept in the change
 		return c.fail(err) //nolint:contextcheck // the context of the request is kept in the change
 	}
@@ -114,6 +118,13 @@ func (c *change) runSteps() error {
 		job.MemoryMax = c.cfg.BuildMemory
 		job.Timeout = time.Duration(c.cfg.BuildTimeout) * secondsPerStep
 		job.Hidden = c.hiddenFromBuild()
+
+		cleanup, err := c.buildSettings(&job)
+		if err != nil {
+			return err
+		}
+
+		defer cleanup()
 
 		if err := c.e.Run.Build(c.ctx, job, c.output()); err != nil {
 			return failf("the build failed (%v), its output is above", err)
@@ -301,7 +312,12 @@ func (c *change) prune() {
 		}
 	}
 
-	for len(finished) > c.e.Keep {
+	keep := c.cfg.Keep
+	if keep == 0 {
+		keep = c.e.Keep
+	}
+
+	for len(finished) > keep {
 		oldest := finished[0]
 		finished = finished[1:]
 
@@ -339,4 +355,28 @@ func (c *change) hiddenFromBuild() []string {
 	}
 
 	return hidden
+}
+
+// buildSettings gives the build the settings that the repository marked for it, and no others.
+func (c *change) buildSettings(job *runner.Job) (func(), error) {
+	if len(c.cfg.BuildEnv) == 0 {
+		return func() {}, nil
+	}
+
+	marked := map[string]string{}
+
+	for _, name := range c.cfg.BuildEnv {
+		if value, ok := c.settings[name]; ok {
+			marked[name] = value
+		}
+	}
+
+	path, err := c.e.Store.WriteBuildEnv(c.app.Name, c.rel.N, marked)
+	if err != nil {
+		return nil, fmt.Errorf("settings for the build: %w", err)
+	}
+
+	job.EnvFile = path
+
+	return func() { ignore.Err(os.Remove(path)) }, nil
 }

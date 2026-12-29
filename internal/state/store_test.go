@@ -161,3 +161,30 @@ func TestReserveIsFreedByAnEmergencyWrite(t *testing.T) {
 		t.Error("IsFull is wrong")
 	}
 }
+
+func TestTheReserveCanBeFreedAndSetAsideAgain(t *testing.T) {
+	t.Parallel()
+
+	store := newStore(t)
+	ignore.Err(store.EnsureReserve())
+
+	if !store.TakeReserveAway() {
+		t.Fatal("the reserve was not freed")
+	}
+
+	if _, err := os.Stat(filepath.Join(store.Root(), "reserve")); err == nil {
+		t.Error("the reserve is still there after it was freed")
+	}
+
+	if store.TakeReserveAway() {
+		t.Error("a reserve that is gone was freed again")
+	}
+
+	if err := store.EnsureReserve(); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Stat(filepath.Join(store.Root(), "reserve")); err != nil || info.Size() < 64<<10 {
+		t.Errorf("reserve: %v %v", info, err)
+	}
+}
