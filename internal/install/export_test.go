@@ -1,6 +1,9 @@
 package install
 
-import "os"
+import (
+	"context"
+	"os"
+)
 
 func SocketUnitText(o *Options) string { return socketUnit(o) }
 
@@ -27,3 +30,15 @@ func CheckPortsFor(o *Options, held []string, holder func(string) string) error 
 func HolderOf(output string) string { return holderIn(output) }
 
 func PreCheckFor(o *Options) error { return preCheck(o) }
+
+func ExecuteFor(name string, args ...string) error {
+	return execute(context.Background(), name, args...)
+}
+
+func HostnameOf() string { return hostname() }
+
+func PortHolderOf(addr string) string { return portHolder(addr) }
+
+func CanHandOverNow() bool { return canHandOver(context.Background()) }
+
+func ActiveSocketNow() bool { return activeSocket(context.Background()) }

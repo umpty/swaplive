@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/text"
@@ -49,6 +50,8 @@ Requires=swaplive.socket
 After=swaplive.socket network.target
 
 [Service]
+Type=notify
+NotifyAccess=all
 ExecStart=%s serve --root %s
 Restart=on-failure
 RestartSec=1
@@ -110,7 +113,18 @@ func start(ctx context.Context, options *Options, socketChanged bool) error { //
 		steps = append(steps, []string{"start", socketName})
 	}
 
-	steps = append(steps, []string{"restart", "swaplive.service"}, []string{"enable", socketName, "swaplive.service"})
+	handover := !socketChanged && canHandOver(ctx)
+	if !handover {
+		steps = append(steps, []string{"restart", "swaplive.service"})
+	}
+
+	steps = append(steps, []string{"enable", socketName, "swaplive.service"})
+
+	if handover {
+		if err := handOver(ctx); err != nil {
+			return err
+		}
+	}
 
 	for _, step := range steps {
 		if err := execute(ctx, "systemctl", step...); err != nil {
@@ -136,3 +150,41 @@ func hostname() string {
 
 	return "localhost"
 }
+
+func property(ctx context.Context, name string) string {
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property="+name, "--value", "swaplive.service").Output() //nolint:gosec // the property names are ours
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(string(out))
+}
+
+// canHandOver says whether the running server is one that passes its sockets on to a new process.
+func canHandOver(ctx context.Context) bool {
+	return property(ctx, "Type") == "notify" && property(ctx, "ActiveState") == "active" && property(ctx, "MainPID") != "0"
+}
+
+// handOver asks the running server to start the new program on its sockets, and waits until it has done so.
+func handOver(ctx context.Context) error {
+	before := property(ctx, "MainPID")
+	if err := execute(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR2", "swaplive.service"); err != nil {
+		return err
+	}
+
+	deadline := time.Now().Add(handoverWait)
+	for time.Now().Before(deadline) {
+		if now := property(ctx, "MainPID"); now != before && now != "0" {
+			return nil
+		}
+
+		time.Sleep(pollEvery)
+	}
+
+	return refuse("the running server did not hand over to the new program within %s. It goes on running the old one", handoverWait)
+}
+
+const (
+	handoverWait = 60 * time.Second
+	pollEvery    = 300 * time.Millisecond
+)

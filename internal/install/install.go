@@ -321,6 +321,10 @@ func (o *Options) Inherit(old *server.Config) {
 	take(&o.Email, old.Email)
 	take(&o.AcmeRoot, old.AcmeRoot)
 
+	if o.Drain == 0 {
+		o.Drain = old.Drain
+	}
+
 	if o.NoHTTPS {
 		o.HTTPS = ""
 	}

@@ -422,6 +422,25 @@ s_damaged() {
   check "the repaired app answers again" test -n "$(say shop.test)"
 }
 
+s_handover() {
+  cd "$WORK/shop" || exit 1
+  commit h1; push
+  curl -s -o "$WORK/dl.bin" -H 'Host: shop.test' http://127.0.0.1/download &
+  local dl=$!; sleep 3
+  cp /root/swaplive /root/swaplive3; printf 'y' >> /root/swaplive3
+  local start end; start=$(date +%s.%N)
+  /root/swaplive3 install --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1 &
+  local inst=$!; sleep 2
+  start=$(date +%s.%N); out=$(curl -s --max-time 40 -H 'Host: shop.test' http://127.0.0.1/slow); end=$(date +%s.%N)
+  echo "a visitor that came during the update waited $(python3 -c "print($end - $start)") s"
+  check "a new visitor during the update is answered at once" python3 -c "import sys; sys.exit(0 if $end - $start < 2 and '$out' == 'h1' else 1)"
+  wait $inst; check "update while a download runs" test $? -eq 0
+  check "the new process is the one that serves" test "$(systemctl show -p MainPID --value swaplive.service)" != "0"
+  wait $dl
+  check "the download that was running ended by itself, complete" test "$(stat -c %s "$WORK/dl.bin")" -eq 60000
+  commit h2; push; check "a push works after the handover" test "$(say shop.test)" = h2
+}
+
 main() {
   if [ -z "${NOSETUP:-}" ]; then setup; fi
   for s in "$@"; do "s_$s"; done

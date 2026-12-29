@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umpty/swaplive/internal/deploy"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
 )
@@ -277,4 +278,46 @@ func TestAReleaseThatDoesNotComeBackIsTriedWithGrowingPausesAndAnswers503(t *tes
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 	w.engine.Watch(ctx, 20*time.Millisecond)
+}
+
+func TestTwoProcessesDoNotChangeOneAppAtOnce(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	other := deploy.New(w.store, w.run, w.router, "/bin/true")
+	gate := filepath.Join(t.TempDir(), "gate")
+	done := make(chan error, 1)
+
+	go func() {
+		_, err := w.push(runnertest.Commit("v1", good, `build = "while [ ! -f `+gate+` ]; do sleep 0.05; done"`), "abcdefg")
+		done <- err
+	}()
+
+	for len(ignore.Val(w.store.Releases("shop"))) < 1 {
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	err := other.Deploy(context.Background(), "shop", deployRequest(runnertest.Commit("v2", good)), &recorder{})
+	if err == nil || !strings.Contains(err.Error(), "another process") {
+		t.Errorf("a second process changed the app at the same time: %v", err)
+	}
+
+	ignore.Err(os.WriteFile(gate, nil, 0o600))
+
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheRepositoryBelongsToTheUserThatReceivesPushes(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.engine.Ship = deploy.Ship{UID: os.Getuid(), GID: os.Getgid(), Socket: "/run/x"}
+	w.addApp("other", "other.test")
+
+	hook := ignore.Val(os.ReadFile(filepath.Join(w.store.RepoDir("other"), "hooks", "pre-receive")))
+	if !strings.Contains(string(hook), "--socket '/run/x'") || !strings.Contains(string(hook), "placed by swaplive") {
+		t.Errorf("hook:\n%s", hook)
+	}
 }

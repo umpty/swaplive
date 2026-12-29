@@ -27,6 +27,29 @@ const (
 type Server struct {
 	Engine *deploy.Engine
 	Logf   func(format string, args ...any)
+
+	mu       sync.Mutex
+	listener net.Listener
+	stopped  bool
+}
+
+// StopAccepting closes the listener and lets the connections that run finish.
+func (s *Server) StopAccepting() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.stopped = true
+
+	if s.listener != nil {
+		ignore.Err(s.listener.Close())
+	}
+}
+
+func (s *Server) isStopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.stopped
 }
 
 // Serve answers connections until ctx ends or the listener fails.
@@ -34,6 +57,10 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	var wg sync.WaitGroup
 
 	slots := make(chan struct{}, maxConns)
+
+	s.mu.Lock()
+	s.listener = listener
+	s.mu.Unlock()
 
 	go func() {
 		<-ctx.Done()
@@ -46,7 +73,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || s.isStopped() {
 				return nil
 			}
 

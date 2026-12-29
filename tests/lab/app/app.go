@@ -50,6 +50,13 @@ func main() {
 		time.Sleep(100 * time.Millisecond)
 		fmt.Fprintln(w, version, n)
 	})
+	mux.HandleFunc("/download", func(w http.ResponseWriter, _ *http.Request) {
+		for range 60 {
+			_, _ = w.Write(make([]byte, 1000))
+			w.(http.Flusher).Flush()
+			time.Sleep(500 * time.Millisecond)
+		}
+	})
 	mux.HandleFunc("/env", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, os.Getenv(r.URL.Query().Get("name")))
 	})

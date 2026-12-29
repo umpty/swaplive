@@ -376,3 +376,27 @@ func TestKeysAreCheckedBeforeAnythingIsChanged(t *testing.T) {
 		t.Error("a bad key was accepted")
 	}
 }
+
+func TestSmallHelpersOfTheInstallation(t *testing.T) {
+	t.Parallel()
+
+	if err := install.ExecuteFor("true"); err != nil {
+		t.Errorf("true: %v", err)
+	}
+
+	if err := install.ExecuteFor("false"); err == nil {
+		t.Error("a command that fails was taken for done")
+	}
+
+	if install.HostnameOf() == "" {
+		t.Error("no host name")
+	}
+
+	if install.PortHolderOf("not an address") != "" || install.PortHolderOf("127.0.0.1:1") != "" {
+		t.Error("a holder was named for a port nobody holds")
+	}
+
+	if install.CanHandOverNow() || install.ActiveSocketNow() {
+		t.Skip("swaplive runs on this machine")
+	}
+}

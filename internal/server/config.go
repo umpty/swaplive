@@ -31,6 +31,7 @@ type Config struct {
 	AcmeCA   string `json:"acme_ca,omitempty"`
 	Email    string `json:"acme_email,omitempty"`
 	AcmeRoot string `json:"acme_root,omitempty"`
+	Drain    int    `json:"drain,omitempty"`
 }
 
 // ErrNoConfig is returned when a root has no config.json.

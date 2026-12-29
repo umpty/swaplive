@@ -35,7 +35,7 @@ const usage = "usage: swaplive [--socket PATH] COMMAND ...\n"
 
 const help = usage + `
 Commands for the owner of the server, as root:
-  install [--key FILE] [--no-https] [--user NAME] [--root DIR] [--http ADDR] [--https ADDR]
+  install [--key FILE] [--no-https] [--drain SECONDS] [--user NAME] [--root DIR] [--http ADDR] [--https ADDR]
           [--acme-ca URL] [--acme-email ADDRESS] [--acme-root FILE]
   apps [list | add APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
 
@@ -226,6 +226,7 @@ func runInstall(args []string, env Env) (int, error) {
 	flags.StringVar(&options.Email, "acme-email", "", "")
 	flags.StringVar(&options.AcmeRoot, "acme-root", "", "")
 	flags.BoolVar(&options.NoHTTPS, "no-https", false, "")
+	flags.IntVar(&options.Drain, "drain", 0, "")
 	flags.Var(&keys, "key", "")
 
 	if _, err := parse(flags, args, 0); err != nil {

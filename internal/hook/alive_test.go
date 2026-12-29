@@ -36,3 +36,11 @@ func TestTheConnectionOfThePusherIsFoundInTheOutputOfSs(t *testing.T) {
 		t.Error("an empty list has no connection")
 	}
 }
+
+func TestWithoutAnSshConnectionTheHookTakesThePusherToBeThere(t *testing.T) {
+	t.Parallel()
+
+	if !hook.AliveWithout() {
+		t.Error("no SSH_CONNECTION is no reason to stop a push")
+	}
+}
