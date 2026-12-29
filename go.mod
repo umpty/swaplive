@@ -3,7 +3,7 @@ module github.com/umpty/swaplive
 go 1.27.0
 
 require (
-	github.com/BurntSushi/toml v1.5.0
+	github.com/BurntSushi/toml v1.6.0
 	github.com/caddyserver/certmagic v0.25.6
 	go.uber.org/zap v1.28.0
 )
