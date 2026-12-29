@@ -6,6 +6,12 @@ import (
 	"github.com/umpty/swaplive/internal/hook"
 )
 
+const (
+	loop     = "::1"
+	serverIP = "10.0.0.5"
+	clientIP = "203.0.113.9"
+)
+
 func TestTheConnectionOfThePusherIsFoundInTheOutputOfSs(t *testing.T) {
 	t.Parallel()
 
@@ -15,18 +21,18 @@ func TestTheConnectionOfThePusherIsFoundInTheOutputOfSs(t *testing.T) {
 		fields []string
 		want   bool
 	}{
-		"ipv6 there": {[]string{"::1", "48928", "::1", "22"}, true},
-		"ipv4 there": {[]string{"203.0.113.9", "50000", "10.0.0.5", "22"}, true},
-		"other port": {[]string{"203.0.113.9", "50001", "10.0.0.5", "22"}, false},
-		"gone":       {[]string{"198.51.100.1", "50000", "10.0.0.5", "22"}, false},
-		"swapped":    {[]string{"10.0.0.5", "22", "203.0.113.9", "50000"}, false},
+		"ipv6 there": {[]string{loop, "48928", loop, "22"}, true},
+		"ipv4 there": {[]string{clientIP, "50000", serverIP, "22"}, true},
+		"other port": {[]string{clientIP, "50001", serverIP, "22"}, false},
+		"gone":       {[]string{"198.51.100.1", "50000", serverIP, "22"}, false},
+		"swapped":    {[]string{serverIP, "22", clientIP, "50000"}, false},
 	} {
-		if got := hook.HasConnection(output, test.fields); got != test.want {
+		if got := hook.ConnectionIn(output, test.fields); got != test.want {
 			t.Errorf("%s: %v, want %v", name, got, test.want)
 		}
 	}
 
-	if hook.HasConnection("", []string{"::1", "1", "::1", "22"}) {
+	if hook.ConnectionIn("", []string{loop, "1", loop, "22"}) {
 		t.Error("an empty list has no connection")
 	}
 }
