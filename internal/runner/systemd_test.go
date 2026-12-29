@@ -1,0 +1,205 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/runner"
+)
+
+const toolRun = "systemd-run"
+
+const exitZero = "exit 0"
+
+type stubs struct {
+	dir string
+	log string
+	run runner.Systemd
+}
+
+func newStubs(t *testing.T, scripts map[string]string) *stubs {
+	t.Helper()
+
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	defaults := map[string]string{
+		toolRun: exitZero, "systemctl": exitZero, "journalctl": "echo line1; echo line2", "id": "echo 123",
+		"useradd": exitZero, "userdel": exitZero,
+	}
+
+	maps.Copy(defaults, scripts)
+
+	for name, body := range defaults {
+		script := "#!/bin/sh\necho \"" + name + " $*\" >> '" + log + "'\n" + body + "\n"
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil { //nolint:gosec // a test that makes its own files in its own directory
+			t.Fatal(err)
+		}
+	}
+
+	return &stubs{dir: dir, log: log, run: runner.Systemd{Self: "/usr/local/bin/swaplive", Dir: dir}}
+}
+
+func (s *stubs) logged(t *testing.T) string {
+	t.Helper()
+
+	data := ignore.Val(os.ReadFile(s.log))
+
+	return string(data)
+}
+
+func job() runner.Job {
+	return runner.Job{
+		Unit: "swaplive-shop.3", Dir: "/var/lib/swaplive/apps/shop/releases/3/src", User: "sl-shop", Command: "./app",
+		EnvFile: "/var/lib/swaplive/apps/shop/releases/3/env.json", Env: map[string]string{"PORT": "4000"},
+		Writable: []string{"/var/lib/swaplive/apps/shop/data"}, MemoryMax: "1G", Timeout: 10 * time.Minute,
+	}
+}
+
+func TestStartRunsAsTheAppUserWithHardening(t *testing.T) {
+	t.Parallel()
+
+	s := newStubs(t, nil)
+	if err := s.run.Start(context.Background(), job()); err != nil {
+		t.Fatal(err)
+	}
+
+	got := s.logged(t)
+	for _, want := range []string{
+		"--unit=swaplive-shop.3", "--collect", "--property=User=sl-shop", "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
+		"--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=ReadWritePaths=/var/lib/swaplive/apps/shop/data",
+		"--property=Environment=PORT=4000", "--property=Restart=on-failure", "-- /usr/local/bin/swaplive run --env /var/lib/swaplive/apps/shop/releases/3/env.json -- ./app",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the start command lacks %q:\n%s", want, got)
+		}
+	}
+
+	for _, banned := range []string{"MemoryMax", "--wait", "SECRET"} {
+		if strings.Contains(got, banned) {
+			t.Errorf("a running release must not get %q:\n%s", banned, got)
+		}
+	}
+}
+
+func TestBuildIsLimitedAndTheRunningReleaseIsNot(t *testing.T) {
+	t.Parallel()
+
+	s := newStubs(t, map[string]string{toolRun: "echo building; exit 0"})
+
+	var out strings.Builder
+
+	if err := s.run.Build(context.Background(), job(), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	got := s.logged(t)
+	for _, want := range []string{"--wait", "--pipe", "--property=MemoryMax=1G", "--property=MemorySwapMax=0", "--property=RuntimeMaxSec=600"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the build command lacks %q:\n%s", want, got)
+		}
+	}
+
+	if !strings.Contains(out.String(), "building") {
+		t.Errorf("output = %q", out.String())
+	}
+}
+
+func TestBuildFailuresSaySoPlainly(t *testing.T) {
+	t.Parallel()
+
+	for body, want := range map[string]string{"exit 7": "exit code 7", "exit 137": "memory limit of 1G"} {
+		s := newStubs(t, map[string]string{toolRun: body})
+
+		err := s.run.Build(context.Background(), job(), &strings.Builder{})
+		if !errors.Is(err, runner.ErrBuild) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+
+	missing := runner.Systemd{Dir: t.TempDir()}
+	if err := missing.Build(context.Background(), job(), &strings.Builder{}); err == nil {
+		t.Error("a missing systemd-run was not noticed")
+	}
+
+	s := newStubs(t, map[string]string{toolRun: "sleep 30"})
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+
+	defer cancel()
+
+	if err := s.run.Build(ctx, job(), &strings.Builder{}); !errors.Is(err, runner.ErrBuild) || !strings.Contains(s.logged(t), "stop swaplive-shop.3.service") {
+		t.Errorf("a cancelled build: %v\n%s", err, s.logged(t))
+	}
+}
+
+func TestStopActiveUnitsLogsAndUsers(t *testing.T) {
+	t.Parallel()
+
+	s := newStubs(t, map[string]string{
+		"systemctl": `case "$1" in list-units) echo "swaplive-shop.3-4000.service loaded active running x"; echo "swaplive-other.1.service loaded active running y";; stop) echo "Unit not loaded" >&2; exit 5;; esac`,
+	})
+	ctx := context.Background()
+
+	if err := s.run.Stop(ctx, "swaplive-shop.3"); err != nil {
+		t.Errorf("stopping a unit that is not there: %v", err)
+	}
+
+	if !s.run.Active(ctx, "swaplive-shop.3") {
+		t.Error("Active is wrong")
+	}
+
+	units, err := s.run.Units(ctx, "swaplive-shop.")
+	if err != nil || len(units) != 1 || units[0] != "swaplive-shop.3-4000" {
+		t.Errorf("Units = %v, %v", units, err)
+	}
+
+	if logs, err := s.run.Logs(ctx, "swaplive-shop.3", 5); err != nil || !strings.Contains(logs, "line2") || !strings.Contains(s.logged(t), "--lines=5") {
+		t.Errorf("Logs = %q, %v", logs, err)
+	}
+
+	if err := s.run.DropUser(ctx, "sl-shop"); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAddUserNeverTakesAnExistingName(t *testing.T) {
+	t.Parallel()
+
+	taken := newStubs(t, nil)
+	if _, err := taken.run.AddUser(context.Background(), "sl-shop", "/home"); !errors.Is(err, runner.ErrBuild) {
+		t.Errorf("a user that exists was taken: %v", err)
+	}
+
+	if strings.Contains(taken.logged(t), "useradd") {
+		t.Error("useradd ran for a name that exists")
+	}
+
+	free := newStubs(t, map[string]string{"id": `if [ -f '` + filepath.Join(t.TempDir(), "x") + `' ]; then echo 5; else [ "$1" = "-u" ] && [ ! -e "$0.made" ] && exit 1; echo 5; fi`, "useradd": `touch "$(dirname "$0")/id.made"`})
+
+	ident, err := free.run.AddUser(context.Background(), "sl-shop", "/home")
+	if err != nil || ident.UID != 5 || ident.GID != 5 {
+		t.Errorf("AddUser = %+v, %v", ident, err)
+	}
+
+	if got := free.logged(t); !strings.Contains(got, "useradd --system --user-group --no-create-home --home-dir /home --shell /usr/sbin/nologin sl-shop") {
+		t.Errorf("useradd call:\n%s", got)
+	}
+}
+
+func TestSystemdWithoutAToolSaysNotActive(t *testing.T) {
+	t.Parallel()
+
+	if (runner.Systemd{Dir: t.TempDir()}).Active(context.Background(), "swaplive-none") {
+		t.Error("a missing systemctl reported an active unit")
+	}
+
+	if (runner.Systemd{}).Active(context.Background(), "swaplive-surely-not-there-9f3") {
+		t.Error("a unit that does not exist is active")
+	}
+}

@@ -1,0 +1,5 @@
+build = "go build -o app app.go"
+start = "./app"
+check = "/health"
+check_timeout = 8
+drain = 10

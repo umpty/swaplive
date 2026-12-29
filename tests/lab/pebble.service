@@ -1,0 +1,6 @@
+[Unit]
+Description=Pebble test authority
+
+[Service]
+Environment=PEBBLE_VA_NOSLEEP=1
+ExecStart=/usr/local/bin/pebble -config /opt/pebble/pebble.json
