@@ -109,6 +109,10 @@ Only these words work over ssh; anything else is refused and no shell is started
 - Secrets are never in the repository, in a unit, in the process list or in the output: values of settings are replaced by `***` in build output, in what a failed start wrote and in `logs`. Only the exact value is recognised, and only values of four or more characters.
 - Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS. `--acme-ca URL` and `--acme-root FILE` point it at another authority. The tests use a local one (Pebble) only.
 
+## Measured
+
+In a container with 1 CPU and 2 GB (`tests/lab`, Debian 13): 50 pushes in a row under a constant stream of requests with slow answers and one of uploads lost no request (2,727 slow requests and 2,731 uploads). Going back took 0.5 s. The server process used 9 MB after the start and 29 MB after those 50 pushes (the figure of systemd, page cache included). A request through the proxy took 0.65 ms, and 0.30 ms straight to the application, on the loopback of that container.
+
 ## What it does not do
 
 Databases, several servers, containers, a web page, building for other platforms, previews. The application and swaplive share one machine; requests to `127.0.0.1` between applications are not blocked. A push that is cut off at the wrong moment can still go live: the commit is then on the server but the branch there may not have moved; `releases` tells the truth.

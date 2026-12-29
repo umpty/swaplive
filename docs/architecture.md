@@ -73,4 +73,4 @@ Left out on purpose: a hostile deploy user (every key that may push can also run
 
 ## Constraints
 
-Debian and Ubuntu with systemd 249 or later were the targets of the lab; any systemd with transient units and `ProtectSystem` should work. One CPU and 1 GiB are enough for the server process. The build gets `MemoryMax` (default 1G, `build_memory` in `ship.toml`), the running release gets no limit.
+The lab is Debian 13 with systemd 257. Other systems with transient units and `ProtectSystem` should work but were not tried. The lab container had 1 CPU and 2 GB, and the server process used 9 MB after the start and 29 MB after 50 pushes under load. The build gets `MemoryMax` (default 1G, `build_memory` in `ship.toml`), the running release gets no limit.

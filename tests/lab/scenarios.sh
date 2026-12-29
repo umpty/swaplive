@@ -294,6 +294,39 @@ s_timing() {
   echo "per request through the proxy: $before ms, straight to the app: $after ms"
 }
 
+s_readme() {
+  local ip; ip=$(hostname -I | awk '{print $1}')
+  ssh-keyscan -q "$ip" >> /root/.ssh/known_hosts 2>/dev/null
+  systemctl stop swaplive.service swaplive.socket 2> /dev/null; rm -rf /var/lib/swaplive "$WORK/shop" /usr/local/bin/swaplive
+  for u in ship sl-shop sl-other; do userdel "$u" 2> /dev/null; done
+  cp /root/swaplive /usr/local/bin/swaplive
+  cp /root/.ssh/id_ed25519.pub /root/deploy.pub
+  swaplive install --key /root/deploy.pub; check "README: install" test $? -eq 0
+  swaplive apps add shop shop.example.com; check "README: apps add" test $? -eq 0
+  mkdir -p "$WORK/shop" && cd "$WORK/shop" || exit 1
+  sed '1,2d' /root/app/app.go > main.go; printf 'module shop\n\ngo 1.20\n' > go.mod
+  printf 'v1\n' > version.txt; printf 'ok\n' > mode.txt
+  printf 'build = "go build -o app ."\nstart = "./app"\ncheck = "/health"\n' > ship.toml
+  git init -q && git add -A && git commit -qm "Add coupons" && git remote add live "ship@$ip:shop"
+  git push live main 2>&1 | tee "$WORK/readme-push.out"; check "README: git push" test "${PIPESTATUS[0]}" -eq 0
+  check "README: the push output has the shape of the example" contains "$(cat "$WORK/readme-push.out")" "switched. 0 requests failed."
+  echo v2 > version.txt; git commit -qam "Fix address form"; git push live main > "$WORK/readme-push2.out" 2>&1
+  check "README: the second push prints the back command" contains "$(cat "$WORK/readme-push2.out")" "Back with: ssh ship@$ip back shop"
+  ssh "ship@$ip" releases shop; check "README: releases" test $? -eq 0
+  ssh "ship@$ip" releases shop --json | python3 -c "import json,sys; d=json.load(sys.stdin); assert d[0]['live'] and d[0]['release']==2"; check "README: releases --json" test $? -eq 0
+  ssh "ship@$ip" back shop; check "README: back" test $? -eq 0
+  ssh "ship@$ip" back shop 2; check "README: back by number, forward" test $? -eq 0
+  ssh "ship@$ip" logs shop 200 > /dev/null; check "README: logs" test $? -eq 0
+  printf %s "a value" | ssh "ship@$ip" env shop set DB_PASSWORD; check "README: env set" test $? -eq 0
+  check "README: env list" test "$(ssh "ship@$ip" env shop list)" = DB_PASSWORD
+  ssh "ship@$ip" env shop unset DB_PASSWORD; check "README: env unset" test $? -eq 0
+  swaplive apps remove shop shop; check "README: apps remove" test $? -eq 0
+  check "README: apps remove took the user and the repository" test -z "$(getent passwd sl-shop)$(ls /var/lib/swaplive/repos)"
+  check "README: --help exits 0" swaplive --help > /dev/null
+  swaplive nonsense 2> /dev/null; check "README: wrong usage exits 2" test $? -eq 2
+  swaplive --version
+}
+
 main() {
   if [ -z "${NOSETUP:-}" ]; then setup; fi
   for s in "$@"; do "s_$s"; done
