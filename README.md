@@ -22,7 +22,7 @@ One program on the server, no Docker, no forge, no registry. A new version runs 
 
 ## Install and update
 
-On the server, as root, on Linux with systemd 254 or later (tried on Debian 13). `git` has to be installed, and so do the languages and tools your applications build and run with (node, python3 and so on): swaplive does not bring them.
+On the server, as root, on Linux with systemd 254 or later. `git` has to be installed, and so do the languages and tools your applications build and run with (node, python3 and so on): swaplive does not bring them.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/umpty/install/main/install.sh | sh -s -- swaplive
@@ -121,11 +121,11 @@ Only these words work over ssh; anything else is refused and no shell is started
 
 - Applications run as a user of their own (`sl-<app>`), with `NoNewPrivileges`, a private `/tmp`, a read only system and write access to their own directories only. One application cannot read the files or settings of another.
 - Secrets are never in the repository, in a unit, in the process list or in the output: values of settings are replaced by `***` in build output, in what a failed start wrote and in `logs`. Only the exact value is recognised, and only values of four or more characters.
-- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS, but only for a name that has a certificate. `swaplive apps` shows for each name whether the certificate is ok or failing, and why. After a failure the authority is not asked again for that name for 15 minutes, then 30, doubling up to a day; the pause survives a restart. `--acme-ca URL` and `--acme-root FILE` point it at another authority. The tests use a local one (Pebble) only.
+- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS, but only for a name that has a certificate. `swaplive apps` shows for each name whether the certificate is ok or failing, and why. After a failure the authority is not asked again for that name for 15 minutes, then 30, doubling up to a day; the pause survives a restart. `--acme-ca URL` and `--acme-root FILE` point it at another authority.
 
-## Measured
+## Resources
 
-In a container with 1 CPU and 2 GB (`tests/lab`, Debian 13): 50 pushes in a row under a constant stream of requests with slow answers and one of uploads lost no request (2,727 slow requests and 2,731 uploads). Going back took 0.5 s. The server process used 9 MB after the start and 29 MB after those 50 pushes (the figure of systemd, page cache included). A request through the proxy took 0.65 ms, and 0.30 ms straight to the application, on the loopback of that container.
+The server process needs about 30 MB of memory, and the proxy adds under a millisecond to a request.
 
 ## What it does not do
 
