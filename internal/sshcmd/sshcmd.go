@@ -20,7 +20,7 @@ status APP
 back APP [N] [anyway]
 logs APP [N]
 env APP list | set KEY | unset KEY
-apps [list | add APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
+apps [list | add APP DOMAIN... | domain APP DOMAIN... | remove APP APP_AGAIN [delete-data]]
 git push to APP`
 
 // ErrRefused is wrapped by every refusal.
@@ -162,6 +162,8 @@ func apps(args []string) (control.Request, error) {
 	case len(args) == 0 || len(args) == 1 && args[0] == subList:
 	case len(args) >= 3 && args[0] == "add":
 		request.Sub, request.App, request.Domains = "add", args[1], args[2:]
+	case len(args) >= 3 && args[0] == "domain":
+		request.Sub, request.App, request.Domains = "domain", args[1], args[2:]
 	case len(args) >= minRemove && args[0] == "remove":
 		return removal(args)
 	default:
@@ -196,4 +198,22 @@ func status(args []string) (control.Request, error) {
 	}
 
 	return control.Request{Cmd: control.CmdStatus, App: args[0]}, nil
+}
+
+// Allowed says whether a key that belongs to one application may run the command. An empty app means a key for all.
+func Allowed(command *Command, app string) error {
+	if app == "" {
+		return nil
+	}
+
+	target := command.Git
+	if target == "" {
+		target = command.Request.App
+	}
+
+	if target != app || command.Request.Cmd == control.CmdApps {
+		return fmt.Errorf("%w: this key belongs to the application %s only", ErrRefused, app)
+	}
+
+	return nil
 }

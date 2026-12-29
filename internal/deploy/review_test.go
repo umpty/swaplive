@@ -341,3 +341,50 @@ func TestTheListShowsWhyACertificateFails(t *testing.T) {
 		t.Errorf("list after success:\n%s", list)
 	}
 }
+
+func TestHowManyReleasesAreKeptIsASettingOfTheRepository(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+
+	for _, version := range []string{"v1", "v2", "v3", "v4"} {
+		if _, err := w.push(runnertest.Commit(version, good, "keep = 3"), "abcdefg"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := len(ignore.Val(w.store.Releases("shop"))); got != 3 {
+		t.Errorf("%d releases kept, want 3", got)
+	}
+}
+
+func TestTheDomainsOfAnAppCanBeChanged(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	w.addApp("other", "other.test")
+
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"shop.test", "www.shop.test"}, &recorder{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, body := w.get("www.shop.test", "/"); code != http.StatusOK || body != "v1" {
+		t.Errorf("the new name answers %d %q", code, body)
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"other.test"}, &recorder{}); err == nil {
+		t.Error("a domain of another app was taken")
+	}
+
+	if err := w.engine.SetDomains("shop", []string{"Bad Name"}, &recorder{}); err == nil {
+		t.Error("a bad name was taken")
+	}
+
+	if code, _ := w.get("shop.test", "/"); code != http.StatusOK {
+		t.Error("a refused change took the old name away")
+	}
+}

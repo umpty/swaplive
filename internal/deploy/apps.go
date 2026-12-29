@@ -39,7 +39,7 @@ type Ship struct {
 	Socket   string
 }
 
-func (e *Engine) checkDomains(name string, domains []string) error {
+func (e *Engine) checkDomains(name string, domains []string) error { //nolint:cyclop // it walks the apps and the names once
 	if len(domains) == 0 {
 		return failf("an app needs at least one domain, as in: apps add %s shop.example.com", name)
 	}
@@ -307,4 +307,33 @@ func (e *Engine) certLines(b *strings.Builder, app *state.App) {
 			text.Printf(b, "  %s: certificate failing (%d tries), next try at %s: %s\n", domain, entry.Failures, entry.Next.Format("2006-01-02 15:04"), text.Clean(entry.Reason))
 		}
 	}
+}
+
+// SetDomains changes the domains of an app. The release that is live goes on without a restart.
+func (e *Engine) SetDomains(name string, domains []string, rep Reporter) error {
+	if err := e.checkDomains(name, domains); err != nil {
+		return err
+	}
+
+	end, err := e.begin(name, "changing its domains")
+	if err != nil {
+		return err
+	}
+
+	defer end()
+
+	app, err := e.Store.App(name)
+	if err != nil {
+		return fmt.Errorf("%w", err)
+	}
+
+	app.Domains = domains
+	if err := e.Store.SaveApp(&app, false); err != nil {
+		return failf("the domains were not saved: %v", err)
+	}
+
+	e.Router.Set(name, domains)
+	rep.Say(fmt.Sprintf("%s answers for %s now", name, strings.Join(domains, ", ")))
+
+	return nil
 }

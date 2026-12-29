@@ -305,7 +305,12 @@ func (c *change) prune() {
 		}
 	}
 
-	for len(finished) > c.e.Keep {
+	keep := c.cfg.Keep
+	if keep == 0 {
+		keep = c.e.Keep
+	}
+
+	for len(finished) > keep {
 		oldest := finished[0]
 		finished = finished[1:]
 

@@ -190,3 +190,17 @@ func TestInstallRefusesWithoutRootAndWithBadKeys(t *testing.T) {
 		t.Errorf("install as a user: %d %q", code, stderr)
 	}
 }
+
+func TestUninstallAndKeysAskBeforeTheyDoAnything(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{{"uninstall", "--root", "/nonexistent-root"}, {"keys", "add", "--key", "-"}, {"keys"}} {
+		if code, _, stderr := run(t, "", nil, args...); code == 0 || stderr == "" {
+			t.Errorf("%v: %d %q", args, code, stderr)
+		}
+	}
+
+	if code, _, stderr := run(t, "", nil, "keys", "add", "--key", "-", "--app", "x", "--all"); code != 2 || !strings.Contains(stderr, "either --app") {
+		t.Errorf("both: %d %q", code, stderr)
+	}
+}

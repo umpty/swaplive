@@ -12,6 +12,7 @@ import (
 const (
 	reserveName = "reserve"
 	reserveSize = 1 << 20
+	minReserve  = 64 << 10
 	filePerm    = 0o600
 	dirPerm     = 0o750
 )
@@ -88,14 +89,23 @@ func (s *Store) write(path string, data []byte, mode os.FileMode, emergency bool
 	return err
 }
 
-// EnsureReserve places a file of 1 MiB that only an emergency write may free.
+// EnsureReserve places a file that only an emergency write may free: 1 MiB, or as much of it as fits (down to 64 KiB),
+// since a write of the state needs a few kilobytes only.
 func (s *Store) EnsureReserve() error {
 	path := filepath.Join(s.root, reserveName)
-	if _, err := os.Stat(path); err == nil {
+	if info, err := os.Stat(path); err == nil && info.Size() >= minReserve {
 		return nil
 	}
 
-	return writeAtomic(path, make([]byte, reserveSize), filePerm)
+	var err error
+
+	for size := reserveSize; size >= minReserve; size /= 2 {
+		if err = writeAtomic(path, make([]byte, size), filePerm); err == nil {
+			return nil
+		}
+	}
+
+	return err
 }
 
 func (s *Store) freeReserve() bool {

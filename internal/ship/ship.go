@@ -22,6 +22,7 @@ const (
 	defaultBuild   = 600
 	defaultMemory  = "1G"
 	maxSeconds     = 3600
+	maxKeep        = 100
 )
 
 // ErrConfig is wrapped by every complaint about ship.toml.
@@ -39,6 +40,7 @@ type Config struct {
 	Drain        int    `json:"drain"         toml:"drain"`
 	BuildTimeout int    `json:"build_timeout" toml:"build_timeout"`
 	BuildMemory  string `json:"build_memory"  toml:"build_memory"`
+	Keep         int    `json:"keep"          toml:"keep"`
 }
 
 // Parse reads and validates the content of a ship.toml.
@@ -55,7 +57,7 @@ func Parse(data []byte) (Config, error) {
 	}
 
 	if unknown := meta.Undecoded(); len(unknown) > 0 {
-		return Config{}, fmt.Errorf("%w: unknown key %q, known are build, start, check, migrate, check_timeout, drain, build_timeout, build_memory", ErrConfig, unknown[0].String())
+		return Config{}, fmt.Errorf("%w: unknown key %q, known are build, start, check, migrate, check_timeout, drain, build_timeout, build_memory, keep", ErrConfig, unknown[0].String())
 	}
 
 	config.defaults()
@@ -96,6 +98,10 @@ func (c *Config) validate() error {
 
 	if err := c.validateText(); err != nil {
 		return err
+	}
+
+	if c.Keep < 0 || c.Keep > maxKeep {
+		return fmt.Errorf("%w: keep must be between 1 and %d releases", ErrConfig, maxKeep)
 	}
 
 	for name, seconds := range map[string]int{"check_timeout": c.CheckTimeout, "drain": c.Drain, "build_timeout": c.BuildTimeout} {

@@ -2,6 +2,7 @@ package sshcmd_test
 
 import (
 	"errors"
+	"github.com/umpty/swaplive/internal/ignore"
 	"testing"
 
 	"github.com/umpty/swaplive/internal/control"
@@ -99,5 +100,27 @@ func TestParseRefusesEverythingElse(t *testing.T) {
 		if _, err := sshcmd.Parse(line); !errors.Is(err, sshcmd.ErrRefused) {
 			t.Errorf("%q was not refused: %v", line, err)
 		}
+	}
+}
+
+func TestAKeyOfOneApplicationDoesNothingForAnother(t *testing.T) {
+	t.Parallel()
+
+	for line, want := range map[string]bool{
+		"releases shop": true, "back shop": true, "git-receive-pack 'shop'": true, "env shop set A": true,
+		"releases other": false, "git-receive-pack 'other'": false, "apps": false, "apps list": false, "back other 2": false,
+	} {
+		command := ignore.Val(sshcmd.Parse(line))
+		if got := sshcmd.Allowed(&command, shopApp) == nil; got != want {
+			t.Errorf("%q: allowed %v, want %v", line, got, want)
+		}
+
+		if sshcmd.Allowed(&command, "") != nil {
+			t.Errorf("%q: a key for all was refused", line)
+		}
+	}
+
+	if command := ignore.Val(sshcmd.Parse("apps domain shop a.test b.test")); command.Request.Sub != "domain" || len(command.Request.Domains) != 2 {
+		t.Errorf("domain: %+v", command.Request)
 	}
 }
