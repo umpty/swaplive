@@ -176,7 +176,10 @@ func (o *Options) confirm(stderr io.Writer, getenv func(string) string) func() b
 	}
 }
 
-const sshFields = 4
+const (
+	sshFields  = 4
+	minColumns = 2
+)
 
 // connectionAlive asks the kernel whether the ssh connection of the pusher is still established.
 // When it cannot tell (no SSH_CONNECTION, no ss) it says yes: only a connection that is seen to be gone stops a push.
@@ -186,11 +189,32 @@ func connectionAlive(getenv func(string) string) bool {
 		return true
 	}
 
-	out, err := exec.CommandContext(context.Background(), "ss", "-H", "-t", "-n", "state", "established",
-		"src", fields[2], "sport", "=", ":"+fields[3], "dst", fields[0], "dport", "=", ":"+fields[1]).Output() //nolint:gosec // the values come from sshd
+	out, err := exec.CommandContext(context.Background(), "ss", "-H", "-t", "-n", "state", "established").Output()
 	if err != nil {
 		return true
 	}
 
-	return len(strings.TrimSpace(string(out))) > 0
+	return hasConnection(string(out), fields)
+}
+
+func endpoint(ip, port string) string {
+	if strings.Contains(ip, ":") {
+		return "[" + ip + "]:" + port
+	}
+
+	return ip + ":" + port
+}
+
+// hasConnection looks for the connection of SSH_CONNECTION (client address and port, server address and port) in the output of ss.
+func hasConnection(output string, fields []string) bool {
+	local, peer := endpoint(fields[2], fields[3]), endpoint(fields[0], fields[1])
+
+	for line := range strings.SplitSeq(output, "\n") {
+		columns := strings.Fields(line)
+		if len(columns) >= minColumns && columns[len(columns)-2] == local && columns[len(columns)-1] == peer {
+			return true
+		}
+	}
+
+	return false
 }
