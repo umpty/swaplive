@@ -31,6 +31,10 @@ func (s *Server) run(ctx context.Context, request Request, body io.Reader, sessi
 		out, err := engine.Logs(ctx, request.App, request.N)
 
 		return reply(session, out, err)
+	case CmdStatus:
+		out, err := engine.Status(request.App)
+
+		return reply(session, out, err)
 	case CmdEnv:
 		return s.env(ctx, request, session)
 	case CmdApps:

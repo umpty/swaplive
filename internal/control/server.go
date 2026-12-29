@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/umpty/swaplive/internal/deploy"
@@ -99,6 +100,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 type session struct {
 	events *eventWriter
 	goes   chan bool
+	gone   atomic.Bool
 }
 
 func (s *session) Say(line string) { s.events.send(Event{T: EventSay, S: line}) }
@@ -152,6 +154,10 @@ func (s *Server) handle(parent context.Context, conn net.Conn) {
 	err = s.run(ctx, request, body, session)
 	close(finished)
 
+	if err == nil && request.Cmd == CmdDeploy {
+		s.Engine.RecordPush(request.App, request.Rev, !session.gone.Load())
+	}
+
 	if err != nil {
 		events.send(Event{T: EventDone, Code: exitFailure, S: message(err)})
 
@@ -172,6 +178,7 @@ func watch(reader *bufio.Reader, session *session, cancel context.CancelFunc, fi
 			select {
 			case <-finished:
 			default:
+				session.gone.Store(true)
 				cancel()
 			}
 

@@ -41,6 +41,7 @@ Commands for the owner of the server, as root:
 
 Commands that also work over ssh as the deploy user:
   releases APP [--json]
+  status APP
   back APP [N] [anyway]
   logs APP [N]
   env APP list | set KEY | unset KEY    (set reads the value from standard input)

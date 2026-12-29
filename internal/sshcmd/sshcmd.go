@@ -16,6 +16,7 @@ const subList = "list"
 
 // Usage lists what is allowed.
 const Usage = `releases APP [--json]
+status APP
 back APP [N] [anyway]
 logs APP [N]
 env APP list | set KEY | unset KEY
@@ -69,6 +70,8 @@ func request(words []string) (control.Request, error) {
 		return releases(words[1:])
 	case control.CmdBack:
 		return back(words[1:])
+	case control.CmdStatus:
+		return status(words[1:])
 	case control.CmdLogs:
 		return logs(words[1:])
 	case control.CmdEnv:
@@ -185,4 +188,12 @@ func removal(args []string) (control.Request, error) {
 	}
 
 	return request, nil
+}
+
+func status(args []string) (control.Request, error) {
+	if len(args) != 1 {
+		return control.Request{}, refuse()
+	}
+
+	return control.Request{Cmd: control.CmdStatus, App: args[0]}, nil
 }

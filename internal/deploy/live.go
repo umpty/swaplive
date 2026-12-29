@@ -39,6 +39,10 @@ func (e *Engine) Deploy(ctx context.Context, app string, req Request, rep Report
 		return err
 	}
 
+	if note := pushNote(&c.app); c.app.LastPush.Rev != "" && !c.app.LastPush.Seen {
+		rep.Say(strings.TrimSpace(note))
+	}
+
 	if err := c.deploy(req); err != nil { //nolint:contextcheck // the context of the request is kept in the change
 		return c.fail(err) //nolint:contextcheck // the context of the request is kept in the change
 	}

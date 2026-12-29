@@ -199,6 +199,11 @@ s_diskfull() {
   echo "$out" | tail -2
   check "back served the earlier release" test "$(say tiny.test)" = t2
   check "the state shows it" test "$($SL releases tiny | awk '$1 == "*" {print $2}')" -ge 1
+  check "the reserve is set aside again after back" test -f /var/lib/swaplive/reserve
+  rm -f /var/lib/swaplive/filler; dd if=/dev/zero of=/var/lib/swaplive/filler bs=64k 2> /dev/null
+  $SL back tiny 3 > /dev/null 2>&1; check "back works a second time on a full disk" test $? -eq 0
+  check "and the third time" test "$($SL back tiny 2 > /dev/null 2>&1; echo $?)" -eq 0
+  check "the third time served the release asked for" test "$(say tiny.test)" = t2
   rm -f /var/lib/swaplive/filler
 }
 

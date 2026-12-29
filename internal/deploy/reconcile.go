@@ -186,6 +186,8 @@ const (
 // Revive starts a live release again that is no longer running, with growing pauses between tries.
 // While it is down visitors get "not running", never the port of something else.
 func (e *Engine) Revive(ctx context.Context) {
+	ignore.Err(e.Store.EnsureReserve())
+
 	apps, err := e.appsOf()
 	if err != nil {
 		e.Logf("list apps: %v", err)
