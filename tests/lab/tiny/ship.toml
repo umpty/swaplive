@@ -1,0 +1,3 @@
+start = "python3 server.py"
+check_timeout = 8
+drain = 5

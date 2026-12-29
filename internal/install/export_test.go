@@ -1,0 +1,21 @@
+package install
+
+import "os"
+
+func SocketUnitText(o *Options) string { return socketUnit(o) }
+
+func ServiceUnitText(o *Options) string { return serviceUnit(o) }
+
+func WriteOneUnit(dir, name, content string) (bool, error) { return writeUnit(dir, name, content) }
+
+func WriteBothUnits(o *Options) (bool, error) { return writeUnits(o) }
+
+func AddKeysFor(o *Options, uid, gid int) error { return addKeys(o, account{uid, gid}) }
+
+func ClaimRootFor(o *Options) error { return claimRoot(o) }
+
+func PlaceProgramFor(o *Options) error { return placeProgram(o) }
+
+func SaveConfigFor(o *Options) error { return saveConfig(o) }
+
+func LayoutFor(o *Options) error { return layout(o, account{os.Getuid(), os.Getgid()}) }

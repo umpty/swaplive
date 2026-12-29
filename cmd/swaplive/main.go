@@ -1,74 +1,19 @@
-// Command swaplive prints a greeting.
+// Command swaplive deploys to your own small server with git push, without downtime and with a way back.
 package main
 
 import (
-	"errors"
-	"flag"
-	"fmt"
-	"io"
 	"os"
-	"runtime"
 	"runtime/debug"
-	"syscall"
 
-	"github.com/umpty/swaplive/internal/greet"
+	"github.com/umpty/swaplive/internal/cli"
 )
-
-const (
-	exitFailure = 1
-	exitUsage   = 2
-)
-
-const usage = "usage: swaplive [--help | --version]\n"
-
-const help = usage + `
-  -h, --help  print this help
-  --version   print the version
-
-Exit codes: 0 success, 1 failure, 2 wrong usage
-
-Example: swaplive
-`
-
-var errArgument = errors.New("unexpected argument")
 
 func main() {
-	text, err := respond(os.Args[1:])
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "swaplive: %v\n%s", err, usage)
-		os.Exit(exitUsage)
-	}
-
-	if _, err := os.Stdout.WriteString(text); err != nil && !closedPipe(err) {
-		fmt.Fprintf(os.Stderr, "swaplive: %v\n", err)
-		os.Exit(exitFailure)
-	}
+	os.Exit(cli.Run(os.Args[1:], cli.Env{
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Version: version(),
+	}))
 }
 
-func respond(arguments []string) (string, error) {
-	flags := flag.NewFlagSet("swaplive", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-
-	showVersion := flags.Bool("version", false, "")
-
-	if err := flags.Parse(arguments); errors.Is(err, flag.ErrHelp) {
-		return help, nil
-	} else if err != nil {
-		return "", fmt.Errorf("arguments: %w", err)
-	}
-
-	if flags.NArg() > 0 {
-		return "", fmt.Errorf("%w: %s", errArgument, flags.Arg(0))
-	}
-
-	if *showVersion {
-		return "swaplive " + version() + "\n", nil
-	}
-
-	return greet.Greet("world") + "\n", nil
-}
-
-// version returns the tag the program was built from.
 func version() string {
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
@@ -76,12 +21,4 @@ func version() string {
 	}
 
 	return info.Main.Version
-}
-
-// closedPipe reports whether err says that the reader of the output is gone.
-// On Unix the runtime ends the program with SIGPIPE before a write returns.
-func closedPipe(err error) bool {
-	const brokenPipe, noData = syscall.Errno(109), syscall.Errno(232)
-
-	return runtime.GOOS == "windows" && (errors.Is(err, brokenPipe) || errors.Is(err, noData))
 }

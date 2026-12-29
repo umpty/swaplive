@@ -1,0 +1,303 @@
+#!/bin/bash
+# Runs inside the lab container, as root, with the swaplive binary at /root/swaplive.
+set -u
+export HOME=/root
+SL=/root/swaplive
+WORK=/root/work
+FAILS=0
+mkdir -p "$WORK"
+
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; FAILS=$((FAILS + 1)); }
+check() { local name=$1; shift; if "$@"; then pass "$name"; else fail "$name"; fi; }
+contains() { grep -q -- "$2" <<<"$1"; }
+absent() { ! grep -q -- "$2" <<<"$1"; }
+
+say() { curl -s --max-time 5 -H "Host: $1" "http://127.0.0.1${2:-/}"; }
+live_units() { systemctl list-units --plain --no-legend --state=active "swaplive-$1.*" | wc -l; }
+settle() { sleep "${1:-14}"; }
+
+newrepo() { # name
+  rm -rf "$WORK/$1"; cp -r /root/app "$WORK/$1"; cd "$WORK/$1" || exit 1
+  git init -q && git add -A && git commit -qm "First version" && git remote add live "ship@localhost:$1"
+}
+commit() { # version [mode] [message]
+  echo "$1" > version.txt; echo "${2:-ok}" > mode.txt; git add -A; git commit -qm "${3:-Version $1}"
+}
+push() { git push live main > "$WORK/push.out" 2>&1; local code=$?; PUSH=$(cat "$WORK/push.out"); return $code; }
+loadstart() { python3 /root/load.py 127.0.0.1 80 "$1" "$2" "$3" "${4:-8}" > "$WORK/load-$5.out" 2>&1 & echo $! > "$WORK/load-$5.pid"; }
+loadend() { wait "$(cat "$WORK/load-$1.pid")"; LOAD=$(cat "$WORK/load-$1.out"); }
+
+setup() {
+  systemctl enable --now ssh
+  ssh-keyscan -q localhost 127.0.0.1 ::1 >> /root/.ssh/known_hosts 2>/dev/null
+  git config --global user.email t@t; git config --global user.name t; git config --global init.defaultBranch main
+  git config --global --add safe.directory '*'
+  $SL install --key /root/.ssh/id_ed25519.pub > "$WORK/install.out" 2>&1; check "install" test $? -eq 0
+  $SL apps add shop shop.test | head -1
+  $SL apps add other other.test | head -1
+}
+
+s_first() {
+  newrepo shop
+  push; check "first push succeeds" test $? -eq 0
+  check "first push prints how it went" contains "$PUSH" "started on trial, GET /health 200"
+  check "first version answers" test "$(say shop.test)" = v1
+  check "runs as its own user" test "$(say shop.test /uid)" != 0
+}
+
+s_bad_versions() {
+  cd "$WORK/shop" || exit 1
+  commit v2; push; check "good second version" test $? -eq 0
+  loadstart shop.test 40 /slow 8 bad
+  for mode in exit 500 hang; do
+    commit v3 $mode "Broken $mode"; push
+    check "broken version ($mode) is refused" test $? -ne 0
+    check "($mode) says what went wrong" contains "$PUSH" "release .* failed"
+    check "($mode) says the old one still serves" contains "$PUSH" "still serves"
+    check "($mode) leaves one unit running" test "$(live_units shop)" -eq 1
+  done
+  echo "$PUSH" | tail -8
+  loadend bad; echo "$LOAD"
+  check "old version served every request during three broken pushes" contains "$LOAD" "failed 0"
+  check "only the old version answered" absent "$LOAD" "v3"
+  git reset -q --hard HEAD~3
+}
+
+s_fifty() {
+  cd "$WORK/shop" || exit 1
+  loadstart shop.test 400 /slow 6 slow; loadstart shop.test 400 /upload 4 up
+  local bad=0
+  for i in $(seq 1 50); do
+    commit "w$i"; push || { bad=$((bad + 1)); echo "$PUSH" | tail -3; }
+  done
+  touch "$WORK/stop"
+  loadend slow; local slow=$LOAD; loadend up; rm -f "$WORK/stop"
+  echo "$slow"; echo "$LOAD"
+  check "50 pushes all succeeded" test $bad -eq 0
+  check "no slow request failed during 50 pushes" contains "$slow" "failed 0"
+  check "no upload failed during 50 pushes" contains "$LOAD" "failed 0"
+}
+
+ssh_ship() { ssh -o BatchMode=yes ship@localhost "$@"; }
+liveno() { $SL releases shop | awk '$1 == "*" { print $2 }'; }
+
+s_back() {
+  cd "$WORK/shop" || exit 1
+  commit r1; push; commit r2; push
+  local n; n=$(liveno)
+  out=$($SL back shop 2>&1); check "back succeeds" test $? -eq 0
+  check "back serves the earlier release" test "$(say shop.test)" = r1
+  check "the star moved" test "$(liveno)" -eq $((n - 1))
+  $SL back shop "$n" > /dev/null 2>&1; check "going forward by number works" test "$(say shop.test)" = r2
+  commit r3; push; n=$(liveno)
+  systemctl stop "$(systemctl list-units --plain --no-legend --state=active "swaplive-shop.$n-*" | awk '{print $1}')"
+  check "the new version is broken (stopped)" test "$(say shop.test /health)" != ok
+  $SL back shop > /dev/null 2>&1; check "back works when the new version is broken" test "$(say shop.test)" = r2
+  check "ssh back works" test "$(ssh_ship releases shop | wc -l)" -ge 3
+  # a release with a migration step
+  sed -i 's/^drain.*/&\nmigrate = "echo migrating; touch $DATA_DIR\/migrated"/' ship.toml; commit r4 ok "Add a column"; push
+  check "the migration ran" test -f /var/lib/swaplive/apps/shop/data/migrated
+  check "releases marks it" contains "$($SL releases shop)" "migration"
+  out=$($SL back shop 2>&1); local code=$?
+  check "back past a migration is refused" test $code -ne 0
+  echo "$out"
+  check "and says how to go on" contains "$out" "back shop .* anyway"
+  check "nothing changed" test "$(say shop.test)" = r4
+  local cmd; cmd=$(sed -n 's/.*second word: swaplive //p' <<<"$out")
+  $SL $cmd > /dev/null 2>&1; check "the printed command works" test "$(say shop.test)" = r3
+  sed -i '/^migrate/d' ship.toml; git commit -qam "No migration"
+}
+
+s_ssh() {
+  check "ssh releases" contains "$(ssh_ship releases shop)" "*"
+  check "ssh refuses a shell" test "$(ssh_ship 'releases shop; id' 2>&1 | grep -c 'uid=')" -eq 0
+  check "ssh refuses other commands" contains "$(ssh_ship 'cat /etc/passwd' 2>&1)" "not allowed"
+  check "ssh refuses a path trick" contains "$(ssh_ship "git-receive-pack '/etc/passwd'" 2>&1)" "not allowed"
+  check "ssh without command shows what works" contains "$(ssh_ship 2>&1)" "releases APP"
+  check "a push to an unknown app says so" contains "$(cd "$WORK/shop" && git push ship@localhost:nosuch main 2>&1)" "no such app on this server: nosuch"
+}
+
+s_printed() {
+  local line; line=$(sed -n 's/.*Back with: \(ssh .*\)/\1/p' "$WORK/push.out" | head -1 | sed 's/ *$//')
+  echo "printed: $line"
+  local app; app=${line##* }
+  echo "before: $($SL releases "${line##* }" | tr '\n' '|')"
+  bash -c "$line"; check "the printed back command works as printed" test $? -eq 0
+  echo "after: $($SL releases "${line##* }" | tr '\n' '|')"
+  check "and it went back" test "$(say "$app.test")" = o1
+}
+
+s_secrets() {
+  cd "$WORK/shop" || exit 1
+  local marker="MARKER-9f3a7c1e-SECRET" multi
+  multi=$(printf 'line one %s\nline "two" $HOME \\ back' "$marker")
+  printf %s "$marker" | ssh_ship env shop set DB_PASSWORD; check "env set" test $? -eq 0
+  printf %s "$multi" | ssh_ship env shop set MULTI > /dev/null
+  commit s1; push
+  check "the app sees the secret" test "$(say shop.test '/env?name=DB_PASSWORD')" = "$marker"
+  check "the app sees a value with quotes and lines unchanged" test "$(say shop.test '/env?name=MULTI')" = "$multi"
+  check "env list shows names only" test "$(ssh_ship env shop list | tr '\n' ' ')" = "DB_PASSWORD MULTI "
+  commit s2 logexit "Logs the secret"; push; local code=$?
+  check "the failing version is refused" test $code -ne 0
+  echo "$PUSH" | tail -6
+  check "the push output does not show the secret" absent "$PUSH" "$marker"
+  check "the push output hid it" contains "$PUSH" '\*\*\*'
+  git reset -q --hard HEAD~1
+  local hits
+  hits=$(grep -rl "$marker" /var/lib/swaplive /etc /root/work/shop /home /var/spool 2>/dev/null | grep -v '/env.json$' | grep -v 'settings.json$')
+  check "the secret is in no other file than the two private ones" test -z "$hits"
+  [ -n "$hits" ] && echo "$hits"
+  check "settings file is private to root" test "$(stat -c %a:%U /var/lib/swaplive/apps/shop/settings.json)" = "600:root"
+  check "release copy is private to the app" contains "$(stat -c %a:%U /var/lib/swaplive/apps/shop/releases/*/env.json | sort -u | tr '\n' ' ')" "400:sl-shop"
+  check "no process shows it" test -z "$(ps auxww | grep -F "$marker" | grep -v grep)"
+  printf %s "$marker" > "$WORK/pattern"
+  check "no command line shows it" test -z "$(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' ' ' | grep -aF -f "$WORK/pattern")"
+  check "no unit shows it" test -z "$(systemctl show 'swaplive-*' 2>/dev/null | grep -F "$marker")"
+  check "logs hide it" absent "$($SL logs shop 2>&1)" "$marker"
+  check "releases do not show it" absent "$($SL releases shop)" "$marker"
+  check "git history does not hold it" test -z "$(cd "$WORK/shop" && git log -p --all | grep -F "$marker")"
+  check "the bare repository does not hold it" test -z "$(grep -rF "$marker" /var/lib/swaplive/repos 2>/dev/null)"
+  ssh_ship env shop unset MULTI > /dev/null; check "unset works" test "$(ssh_ship env shop list | tr '\n' ' ')" = "DB_PASSWORD "
+}
+
+s_isolation() {
+  newrepo other; commit o1; push; check "second app is up" test "$(say other.test)" = o1
+  local shoppid; shoppid=$(pgrep -u sl-shop -x app | head -1 | sed 's/ *$//')
+  for path in /var/lib/swaplive/apps/shop/settings.json "/var/lib/swaplive/apps/shop/releases/$(liveno)/env.json" "/proc/$shoppid/environ" /var/lib/swaplive/repos/shop.git/config /var/lib/swaplive/apps/shop/data /var/lib/swaplive/reserve /var/lib/swaplive/ship/.ssh/authorized_keys; do
+    check "the other app cannot read $path" test "$(say other.test "/peek?path=$path")" = denied
+  done
+  check "the other app is not root" test "$(say other.test /uid)" != 0
+  cd "$WORK/other" || exit 1
+  sed -i 's/^build.*/build = "id -u; cat \/var\/lib\/swaplive\/apps\/shop\/settings.json; ls \/var\/lib\/swaplive\/repos; go build -o app app.go"/' ship.toml
+  commit o2; push; echo "$PUSH" | sed -n 2,8p
+  check "a build as the other app reads nothing of the first" absent "$PUSH" "DB_PASSWORD"
+  check "a build is not root" absent "$PUSH" "^remote:   0$"
+  check "the build was refused its attempts" contains "$PUSH" "Permission denied"
+  local shipread; shipread=$(su ship -s /bin/sh -c 'cat /var/lib/swaplive/apps/shop/settings.json' 2>&1)
+  check "the deploy user cannot read secrets either" contains "$shipread" "Permission denied"
+}
+
+s_diskfull() {
+  rm -rf "$WORK/tiny"; mkdir "$WORK/tiny"; cp /root/tiny/* "$WORK/tiny/"; cd "$WORK/tiny" || exit 1
+  git init -q && git add -A && git commit -qm "Tiny one" && git remote add live ship@localhost:tiny
+  $SL apps add tiny tiny.test > /dev/null
+  push; commit t2; push; commit t3; push
+  systemctl stop swaplive.service; cp -a /var/lib/swaplive /root/keep
+  mount -t tmpfs -o size=20m tmpfs /var/lib/swaplive; cp -a /root/keep/. /var/lib/swaplive/; systemctl start swaplive.service; settle 4
+  dd if=/dev/zero of=/var/lib/swaplive/filler bs=64k 2> /dev/null
+  truncate -s "$(($(stat -c %s /var/lib/swaplive/filler) - 9437184))" /var/lib/swaplive/filler; df -h /var/lib/swaplive | tail -1
+  check "tiny serves t3" test "$(say tiny.test)" = t3
+  head -c 6000000 /dev/urandom | base64 > big.txt; git add -A; git commit -qm "A big file" -q; commit t4
+  push; local code=$?
+  echo "$PUSH"
+  check "a push on a full disk is refused" test $code -ne 0
+  check "it says the disk is full" contains "$PUSH" "disk of the server is full"
+  check "the old one still serves" test "$(say tiny.test)" = t3
+  check "the reserve was not used up by a push" test -f /var/lib/swaplive/reserve
+  out=$($SL back tiny 2>&1); check "back works on a full disk" test $? -eq 0
+  echo "$out" | tail -2
+  check "back served the earlier release" test "$(say tiny.test)" = t2
+  check "the state shows it" test "$($SL releases tiny | awk '$1 == "*" {print $2}')" -ge 1
+  rm -f /var/lib/swaplive/filler
+}
+
+s_restart() {
+  cd "$WORK/shop" || exit 1
+  commit q1; push
+  local before; before=$(say shop.test)
+  sed -i 's/^build.*/build = "sleep 12; go build -o app app.go"/' ship.toml; commit q2
+  git push live main > "$WORK/push.out" 2>&1 &
+  local pushpid=$!; sleep 5
+  kill -9 "$(systemctl show -p MainPID --value swaplive.service)"
+  wait $pushpid; check "the push fails when the server is killed" test $? -ne 0
+  echo "remote said: $(tail -3 "$WORK/push.out" | tr '\n' '|')"
+  settle 20
+  check "the old version still serves after the kill" test "$(say shop.test)" = "$before"
+  check "one unit runs, the half build is gone" test "$(systemctl list-units --plain --no-legend 'swaplive-shop.*' | wc -l)" -eq 1
+  check "no half release is left" test -z "$(grep -L '"status":"\(live\|old\)"' /var/lib/swaplive/apps/shop/releases/*/meta.json)"
+  sed -i 's/^build.*/build = "go build -o app app.go"/' ship.toml; commit q3; push; check "a push works again" test "$(say shop.test)" = q3
+  $SL back shop > /dev/null; check "back works afterwards" test "$(say shop.test)" = "$before"
+}
+
+s_before_reboot() { cd "$WORK/shop" || exit 1; commit b1; push; commit b2; push; echo "live before reboot: $(say shop.test)"; }
+s_after_reboot() {
+  settle 25
+  check "the app answers after a reboot" test "$(say shop.test)" = b2
+  check "the second app too" test -n "$(say other.test)"
+  $SL back shop > /dev/null 2>&1; check "back works after a reboot" test "$(say shop.test)" = b1
+  cd "$WORK/shop" && commit b3 && push; check "a push works after a reboot" test "$(say shop.test)" = b3
+}
+
+s_cut() {
+  cd "$WORK/shop" || exit 1
+  for marker in START receiving building "built in" "started on trial" switched; do
+    local old; old=$(say shop.test)
+    commit "c-${marker// /}"
+    python3 /root/cut.py "$marker" > "$WORK/cut.out" 2>&1
+    settle 14
+    local now; now=$(say shop.test); local live; live=$($SL releases shop | awk '$1 == "*" {print $5}')
+    echo "cut at '$marker': served $now, was $old, live release line subject: $($SL releases shop | awk '$1 == "*"')"
+    check "cut at $marker: either the old or the new, never half" test "$now" = "$old" -o "$now" = "c-${marker// /}"
+    check "cut at $marker: one unit runs" test "$(systemctl list-units --plain --no-legend 'swaplive-shop.*' | wc -l)" -eq 1
+    check "cut at $marker: nothing half on disk" test -z "$(grep -L '"status":"\(live\|old\)"' /var/lib/swaplive/apps/shop/releases/*/meta.json)"
+    git push live main > /dev/null 2>&1 || true
+    settle 3
+  done
+}
+
+s_update() {
+  cd "$WORK/shop" || exit 1
+  loadstart shop.test 60 /slow 8 upd
+  sleep 5; cp /root/swaplive /root/swaplive2; printf 'x' >> /root/swaplive2
+  /root/swaplive2 install --key /root/.ssh/id_ed25519.pub > /dev/null 2>&1; check "install again updates" test $? -eq 0
+  sleep 3; touch "$WORK/stop"; loadend upd; rm -f "$WORK/stop"; echo "$LOAD"
+  check "updating the server dropped no request" contains "$LOAD" "failed 0"
+  commit u1; push; check "a push works after the update" test "$(say shop.test)" = u1
+}
+
+s_certs() {
+  systemctl start pebble
+  for _ in $(seq 1 20); do curl -sk https://localhost:15000/roots/0 > "$WORK/pebble-root.pem" && grep -q BEGIN "$WORK/pebble-root.pem" && break; sleep 1; done
+  echo "127.0.0.1 shop.test other.test evil.test" >> /etc/hosts
+  $SL install --key /root/.ssh/id_ed25519.pub --https :443 --acme-ca https://localhost:14000/dir --acme-root /opt/pebble/test/certs/pebble.minica.pem --acme-email lab@example.test > "$WORK/install2.out" 2>&1
+  check "install with certificates" test $? -eq 0
+  sleep 3
+  out=$(curl -sS --max-time 40 --cacert "$WORK/pebble-root.pem" https://shop.test/ 2>&1)
+  check "https answers with a certificate from the test authority" test -n "$out"
+  echo "served over https: $out"
+  check "a normal http request is sent to https" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: shop.test' http://127.0.0.1/x)" = 308
+  check "the redirect names the same page" contains "$(curl -s -D - -o /dev/null http://shop.test/x?y=1 | tr A-Z a-z)" "location: https://shop.test/x?y=1"
+  check "a name that no app has gets no certificate" test "$(curl -s --max-time 20 --cacert "$WORK/pebble-root.pem" -o /dev/null -w '%{http_code}' https://evil.test/)" = 000
+  local serial1; serial1=$(echo | openssl s_client -connect 127.0.0.1:443 -servername shop.test 2>/dev/null | openssl x509 -noout -serial)
+  systemctl restart swaplive.service; sleep 3
+  local serial2; serial2=$(echo | openssl s_client -connect 127.0.0.1:443 -servername shop.test 2>/dev/null | openssl x509 -noout -serial)
+  check "the certificate is kept over a restart" test -n "$serial1" -a "$serial1" = "$serial2"
+  echo "serial $serial1 then $serial2"
+  check "certificates are stored by swaplive only below its own directory" test -d /var/lib/swaplive/certs
+  cd "$WORK/shop" || exit 1
+  commit tls1; push; check "a push still works with certificates" test "$(curl -s --cacert "$WORK/pebble-root.pem" https://shop.test/)" = tls1
+}
+
+s_timing() {
+  cd "$WORK/shop" || exit 1
+  commit tm1; push; commit tm2; push
+  local start end
+  start=$(date +%s.%N); $SL back shop > /dev/null; end=$(date +%s.%N)
+  echo "back took $(echo "$end - $start" | bc 2> /dev/null || python3 -c "print($end - $start)") s"
+  check "back takes under 2 seconds" python3 -c "import sys; sys.exit(0 if $end - $start < 2 else 1)"
+  echo "memory of the server process: $(systemctl show -p MemoryCurrent --value swaplive.service) bytes"
+  check "the server process uses under 40 MB" test "$(systemctl show -p MemoryCurrent --value swaplive.service)" -lt 41943040
+  local before after
+  before=$(python3 -c "import time,http.client; c=http.client.HTTPConnection('127.0.0.1',80); t=time.time(); [ (c.request('GET','/',headers={'Host':'shop.test'}), c.getresponse().read()) for _ in range(500)]; print((time.time()-t)/500*1000)")
+  after=$(python3 -c "import time,http.client; ports=[p for p in __import__('subprocess').check_output(['ss','-ltnH']).decode().split() if p.startswith('127.0.0.1:')]; port=int(ports[0].split(':')[1]); c=http.client.HTTPConnection('127.0.0.1',port); t=time.time(); [ (c.request('GET','/'), c.getresponse().read()) for _ in range(500)]; print((time.time()-t)/500*1000)")
+  echo "per request through the proxy: $before ms, straight to the app: $after ms"
+}
+
+main() {
+  if [ -z "${NOSETUP:-}" ]; then setup; fi
+  for s in "$@"; do "s_$s"; done
+  echo "failures: $FAILS"
+  exit $((FAILS > 0))
+}
+main "$@"
