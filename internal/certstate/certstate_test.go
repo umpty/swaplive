@@ -11,7 +11,7 @@ import (
 
 const site = "shop.example.com"
 
-func TestAFailureSetsAGrowingPauseThatSurvivesARestart(t *testing.T) {
+func TestAFailureSetsAGrowingPauseThatSurvivesARestart(t *testing.T) { //nolint:cyclop // a test that walks one flow step by step
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "certs.json")

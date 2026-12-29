@@ -18,7 +18,7 @@ import (
 )
 
 // UninstallPlan says what removing swaplive from root removes and what it keeps.
-func UninstallPlan(root string, deleteData bool) ([]string, error) {
+func UninstallPlan(root string, deleteData bool) ([]string, error) { //nolint:revive // it names the one question the caller answers
 	config, err := server.LoadConfig(root)
 	if err != nil {
 		return nil, fmt.Errorf("%w", err)
@@ -60,7 +60,7 @@ func Uninstall(ctx context.Context, root string, deleteData bool, out io.Writer)
 	apps := ignore.Val(state.Open(root, nil).Apps())
 	systemd := runner.Systemd{Self: config.Bin}
 
-	ignore.Err(execute(ctx, "systemctl", "disable", "--now", socketName, "swaplive.service"))
+	ignore.Err(execute(ctx, "systemctl", "disable", "--now", socketName, serviceName))
 
 	for i := range apps {
 		units := ignore.Val(systemd.Units(ctx, "swaplive-"+apps[i].Name+"."))
@@ -69,7 +69,7 @@ func Uninstall(ctx context.Context, root string, deleteData bool, out io.Writer)
 		}
 	}
 
-	for _, name := range []string{socketName, "swaplive.service"} {
+	for _, name := range []string{socketName, serviceName} {
 		path := filepath.Join(unitDir, name)
 		if data, readErr := os.ReadFile(path); readErr == nil && strings.HasPrefix(string(data), marker) { //nolint:gosec // our own units
 			ignore.Err(os.Remove(path))

@@ -24,7 +24,7 @@ type Entry struct {
 	Reason   string    `json:"reason,omitempty"`
 	Failures int       `json:"failures"`
 	Last     time.Time `json:"last"`
-	Next     time.Time `json:"next,omitempty"`
+	Next     time.Time `json:"next"`
 }
 
 // Book is the list of entries, kept in a file.

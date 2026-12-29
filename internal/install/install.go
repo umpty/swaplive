@@ -25,6 +25,7 @@ import (
 
 const (
 	unitDir     = "/etc/systemd/system"
+	serviceName = "swaplive.service"
 	modeProgram = 0o755
 	modePublic  = 0o644
 	modeRoot    = 0o711

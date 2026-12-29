@@ -103,7 +103,7 @@ func Run(args []string, env Env) int {
 	return max(code, ExitFailure)
 }
 
-func dispatch(args []string, socket string, env Env) (int, error) {
+func dispatch(args []string, socket string, env Env) (int, error) { //nolint:cyclop // one switch over the commands
 	switch args[0] {
 	case "-h", "--help", "help":
 		text.Print(env.Stdout, help)
@@ -365,8 +365,8 @@ func shell(args []string, env Env) (int, error) {
 		return ExitUsage, fmt.Errorf("%w", err)
 	}
 
-	if err := sshcmd.Allowed(&command, *app); err != nil {
-		return ExitUsage, fmt.Errorf("%w", err)
+	if refused := sshcmd.Allowed(&command, *app); refused != nil {
+		return ExitUsage, fmt.Errorf("%w", refused)
 	}
 
 	config, err := server.LoadConfig(*root)

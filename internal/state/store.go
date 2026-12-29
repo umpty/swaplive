@@ -439,6 +439,21 @@ func (s *Store) SaveSettings(app string, values map[string]string) error {
 	return s.writeJSON(filepath.Join(s.AppDir(app), settings), values, filePerm, false)
 }
 
+// WriteBuildEnv writes the settings that the build may see, for the user of the app only.
+func (s *Store) WriteBuildEnv(app string, n int, values map[string]string) (string, error) {
+	state, err := s.App(app)
+	if err != nil {
+		return "", err
+	}
+
+	path := filepath.Join(s.ReleaseDir(app, n), "build-env.json")
+	if err := s.writeJSON(path, values, secretPerm, false); err != nil {
+		return "", err
+	}
+
+	return path, s.chown(path, state.UID, state.GID)
+}
+
 // WriteEnv gives a release its own copy of the settings, readable by the user of the app only.
 func (s *Store) WriteEnv(app string, n int, values map[string]string) error {
 	state, err := s.App(app)

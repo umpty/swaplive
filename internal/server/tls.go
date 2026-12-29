@@ -37,7 +37,7 @@ var ErrPause = errors.New("a certificate was tried and failed lately")
 // ErrUnknownHost is the answer to a handshake for a name that no app has.
 var ErrUnknownHost = errors.New("no app has this name")
 
-func withTLS(ctx context.Context, config *Config, router *proxy.Router, store *state.Store, logf func(string, ...any)) (handlers, *tls.Config) { //nolint:cyclop // it sets the parts of https up in order
+func withTLS(ctx context.Context, config *Config, router *proxy.Router, store *state.Store, logf func(string, ...any)) (handlers, *tls.Config) {
 	if config.HTTPS == "" {
 		return handlers{http: router}, nil
 	}
@@ -89,17 +89,7 @@ func newMagic(config *Config, router *proxy.Router, book *certstate.Book, logf f
 
 			return nil
 		},
-		OnDemand: &certmagic.OnDemandConfig{DecisionFunc: func(_ context.Context, name string) error {
-			if !router.Handles(name) {
-				return fmt.Errorf("%w: %s", ErrUnknownHost, name)
-			}
-
-			if ok, next := book.Allowed(name); !ok {
-				return fmt.Errorf("%w: %s, the next try is at %s", ErrPause, name, next.Format(time.RFC3339))
-			}
-
-			return nil
-		}},
+		OnDemand: &certmagic.OnDemandConfig{DecisionFunc: decision(router, book)},
 	})
 
 	authority := config.AcmeCA
@@ -155,8 +145,8 @@ func redirect(config *Config, router *proxy.Router, hasCertificate func(string) 
 }
 
 func recordEvent(book *certstate.Book, logf func(string, ...any), event string, data map[string]any) {
-	name, _ := data["identifier"].(string)
-	if name == "" {
+	name, ok := data["identifier"].(string)
+	if !ok || name == "" {
 		return
 	}
 
@@ -171,5 +161,20 @@ func recordEvent(book *certstate.Book, logf func(string, ...any), event string, 
 		ignore.Err(book.Failed(name, reason))
 	case "cert_obtained":
 		ignore.Err(book.Obtained(name))
+	}
+}
+
+// decision says for which names a certificate may be asked: names of apps, and not while a failure is in its pause.
+func decision(router *proxy.Router, book *certstate.Book) func(context.Context, string) error {
+	return func(_ context.Context, name string) error {
+		if !router.Handles(name) {
+			return fmt.Errorf("%w: %s", ErrUnknownHost, name)
+		}
+
+		if ok, next := book.Allowed(name); !ok {
+			return fmt.Errorf("%w: %s, the next try is at %s", ErrPause, name, next.Format(time.RFC3339))
+		}
+
+		return nil
 	}
 }

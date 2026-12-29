@@ -39,7 +39,7 @@ type Ship struct {
 	Socket   string
 }
 
-func (e *Engine) checkDomains(name string, domains []string) error { //nolint:cyclop // it walks the apps and the names once
+func (e *Engine) checkDomains(name string, domains []string) error {
 	if len(domains) == 0 {
 		return failf("an app needs at least one domain, as in: apps add %s shop.example.com", name)
 	}
@@ -55,7 +55,7 @@ func (e *Engine) checkDomains(name string, domains []string) error { //nolint:cy
 		}
 
 		for _, other := range apps { //nolint:gocritic // the records are small and only read
-			if slices.Contains(other.Domains, domain) {
+			if other.Name != name && slices.Contains(other.Domains, domain) {
 				return failf("%s already belongs to %s", domain, other.Name)
 			}
 		}

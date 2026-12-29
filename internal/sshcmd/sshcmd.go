@@ -155,7 +155,7 @@ func env(args []string) (control.Request, error) {
 	return request, nil
 }
 
-func apps(args []string) (control.Request, error) {
+func apps(args []string) (control.Request, error) { //nolint:cyclop // one case for each form of the command
 	request := control.Request{Cmd: control.CmdApps, Sub: subList}
 
 	switch {

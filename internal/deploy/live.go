@@ -119,6 +119,13 @@ func (c *change) runSteps() error {
 		job.Timeout = time.Duration(c.cfg.BuildTimeout) * secondsPerStep
 		job.Hidden = c.hiddenFromBuild()
 
+		cleanup, err := c.buildSettings(&job)
+		if err != nil {
+			return err
+		}
+
+		defer cleanup()
+
 		if err := c.e.Run.Build(c.ctx, job, c.output()); err != nil {
 			return failf("the build failed (%v), its output is above", err)
 		}
@@ -348,4 +355,28 @@ func (c *change) hiddenFromBuild() []string {
 	}
 
 	return hidden
+}
+
+// buildSettings gives the build the settings that the repository marked for it, and no others.
+func (c *change) buildSettings(job *runner.Job) (func(), error) {
+	if len(c.cfg.BuildEnv) == 0 {
+		return func() {}, nil
+	}
+
+	marked := map[string]string{}
+
+	for _, name := range c.cfg.BuildEnv {
+		if value, ok := c.settings[name]; ok {
+			marked[name] = value
+		}
+	}
+
+	path, err := c.e.Store.WriteBuildEnv(c.app.Name, c.rel.N, marked)
+	if err != nil {
+		return nil, fmt.Errorf("settings for the build: %w", err)
+	}
+
+	job.EnvFile = path
+
+	return func() { ignore.Err(os.Remove(path)) }, nil
 }

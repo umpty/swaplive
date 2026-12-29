@@ -3,10 +3,11 @@ package state
 import (
 	"errors"
 	"fmt"
-	"github.com/umpty/swaplive/internal/ignore"
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/umpty/swaplive/internal/ignore"
 )
 
 const (

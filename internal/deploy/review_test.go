@@ -2,7 +2,6 @@ package deploy_test
 
 import (
 	"context"
-	"github.com/umpty/swaplive/internal/certstate"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/deploy"
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
@@ -386,5 +386,34 @@ func TestTheDomainsOfAnAppCanBeChanged(t *testing.T) {
 
 	if code, _ := w.get("shop.test", "/"); code != http.StatusOK {
 		t.Error("a refused change took the old name away")
+	}
+}
+
+func TestTheBuildSeesOnlyTheSettingsThatAreMarkedForIt(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	token, other := "abc-token", "def-other"
+
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	ignore.Err(w.engine.Change(ctx, "shop", "NPM_TOKEN", &token, "swaplive", &recorder{}))
+	ignore.Err(w.engine.Change(ctx, "shop", "DB_PASSWORD", &other, "swaplive", &recorder{}))
+
+	build := `build = "test \"$NPM_TOKEN\" = abc-token && test -z \"$DB_PASSWORD\" && test -e ../build-env.json"` + "\nbuild_env = [\"NPM_TOKEN\"]"
+	if rep, err := w.push(runnertest.Commit("v2", good, build), "bcdefgh"); err != nil {
+		t.Fatalf("the build did not see the marked setting, or saw another: %v\n%s", err, rep.text())
+	}
+
+	app := ignore.Val(w.store.App("shop"))
+	if _, err := os.Stat(filepath.Join(w.store.ReleaseDir("shop", app.Live.N), "build-env.json")); err == nil {
+		t.Error("the settings for the build stay on disk after the build")
+	}
+
+	if _, err := w.push(runnertest.Commit("v3", good, `build = "test -z \"$NPM_TOKEN\""`), "cdefghi"); err != nil {
+		t.Errorf("a build that marked nothing saw a setting: %v", err)
 	}
 }

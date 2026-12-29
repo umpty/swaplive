@@ -32,7 +32,7 @@ func (s *Server) run(ctx context.Context, request Request, body io.Reader, sessi
 
 		return reply(session, out, err)
 	case CmdStatus:
-		out, err := engine.Status(request.App)
+		out, err := engine.Status(request.App) //nolint:contextcheck // the context of the request is kept in the change
 
 		return reply(session, out, err)
 	case CmdEnv:

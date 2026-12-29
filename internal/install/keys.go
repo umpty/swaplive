@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/base64"
 	"fmt"
-	"github.com/umpty/swaplive/internal/server"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/server"
 )
 
 const keysMarker = "# placed by swaplive, keys are added below by swaplive install"

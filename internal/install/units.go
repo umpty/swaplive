@@ -96,7 +96,7 @@ func writeUnits(options *Options) (bool, error) {
 		return false, err
 	}
 
-	if _, err := writeUnit(options.UnitDir, "swaplive.service", serviceUnit(options)); err != nil {
+	if _, err := writeUnit(options.UnitDir, serviceName, serviceUnit(options)); err != nil {
 		return false, err
 	}
 
@@ -115,10 +115,10 @@ func start(ctx context.Context, options *Options, socketChanged bool) error { //
 
 	handover := !socketChanged && canHandOver(ctx)
 	if !handover {
-		steps = append(steps, []string{"restart", "swaplive.service"})
+		steps = append(steps, []string{"restart", serviceName})
 	}
 
-	steps = append(steps, []string{"enable", socketName, "swaplive.service"})
+	steps = append(steps, []string{"enable", socketName, serviceName})
 
 	if handover {
 		if err := handOver(ctx); err != nil {
@@ -132,7 +132,7 @@ func start(ctx context.Context, options *Options, socketChanged bool) error { //
 				return err
 			}
 
-			ignore.Err(execute(context.WithoutCancel(ctx), "systemctl", "disable", socketName, "swaplive.service"))
+			ignore.Err(execute(context.WithoutCancel(ctx), "systemctl", "disable", socketName, serviceName))
 
 			return fmt.Errorf("%w: nothing is left enabled, so the next start of the machine is not changed", err)
 		}
@@ -152,7 +152,7 @@ func hostname() string {
 }
 
 func property(ctx context.Context, name string) string {
-	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property="+name, "--value", "swaplive.service").Output() //nolint:gosec // the property names are ours
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property="+name, "--value", serviceName).Output() //nolint:gosec // the property names are ours
 	if err != nil {
 		return ""
 	}
@@ -168,7 +168,7 @@ func canHandOver(ctx context.Context) bool {
 // handOver asks the running server to start the new program on its sockets, and waits until it has done so.
 func handOver(ctx context.Context) error {
 	before := property(ctx, "MainPID")
-	if err := execute(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR2", "swaplive.service"); err != nil {
+	if err := execute(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR2", serviceName); err != nil {
 		return err
 	}
 

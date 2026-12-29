@@ -1,5 +1,35 @@
 package server
 
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+
+	"github.com/umpty/swaplive/internal/certstate"
+	"github.com/umpty/swaplive/internal/proxy"
+	"github.com/umpty/swaplive/internal/state"
+)
+
 func SendNotice(path, message string) { notifyTo(path, message) }
 
 func DrainOf(config *Config) int { return int(drain(config).Seconds()) }
+
+func DecisionFor(router *proxy.Router, book *certstate.Book) func(context.Context, string) error {
+	return decision(router, book)
+}
+
+func RedirectFor(config *Config, router *proxy.Router, has func(string) bool) http.Handler {
+	return redirect(config, router, has)
+}
+
+func NewServerFor(handler http.Handler) *http.Server { return newServer(handler, nil) }
+
+func TLSFor(config *Config, router *proxy.Router, store *state.Store) *tls.Config {
+	_, secure := withTLS(context.Background(), config, router, store, func(string, ...any) {})
+
+	return secure
+}
+
+func RecordEventFor(book *certstate.Book, event string, data map[string]any) {
+	recordEvent(book, func(string, ...any) {}, event, data)
+}

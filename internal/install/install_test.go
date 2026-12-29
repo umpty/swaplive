@@ -3,7 +3,6 @@ package install_test
 import (
 	"context"
 	"errors"
-	"github.com/umpty/swaplive/internal/state"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/install"
 	"github.com/umpty/swaplive/internal/server"
+	"github.com/umpty/swaplive/internal/state"
 )
 
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dutJzQVa5 me@laptop"
@@ -444,5 +444,36 @@ func TestRemovingSwaplivePlansWhatItRemovesAndKeeps(t *testing.T) {
 
 	if _, err := install.UninstallPlan(t.TempDir(), false); err == nil {
 		t.Error("a plan for a root that is not an installation")
+	}
+}
+
+func TestTheDataOfAnAppIsMovedAndNothingIsSaidOfAnAppWithoutData(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	data := filepath.Join(dir, "data")
+
+	if err := os.MkdirAll(data, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	ignore.Err(os.WriteFile(filepath.Join(data, "customers.db"), []byte("rows"), 0o600))
+
+	if err := install.KeepData(data, filepath.Join(dir, "kept", "shop")); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ignore.Val(os.ReadFile(filepath.Join(dir, "kept", "shop", "customers.db"))); string(got) != "rows" { //nolint:gosec // a test that reads its own files
+		t.Errorf("kept = %q", got)
+	}
+
+	if err := install.KeepData(filepath.Join(dir, "none"), filepath.Join(dir, "kept", "other")); err != nil {
+		t.Errorf("an app without data: %v", err)
+	}
+
+	if os.Geteuid() != 0 {
+		if err := install.Uninstall(context.Background(), dir, false, os.Stderr); !errors.Is(err, install.ErrInstall) {
+			t.Errorf("uninstall by an ordinary user: %v", err)
+		}
 	}
 }

@@ -2,10 +2,10 @@ package sshcmd_test
 
 import (
 	"errors"
-	"github.com/umpty/swaplive/internal/ignore"
 	"testing"
 
 	"github.com/umpty/swaplive/internal/control"
+	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/sshcmd"
 )
 

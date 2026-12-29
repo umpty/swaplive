@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/umpty/swaplive/internal/ignore"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/state"
 	"github.com/umpty/swaplive/internal/text"
 )

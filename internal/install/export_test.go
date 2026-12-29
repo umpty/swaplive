@@ -42,3 +42,5 @@ func PortHolderOf(addr string) string { return portHolder(addr) }
 func CanHandOverNow() bool { return canHandOver(context.Background()) }
 
 func ActiveSocketNow() bool { return activeSocket(context.Background()) }
+
+func KeepData(from, to string) error { return keep(from, to) }

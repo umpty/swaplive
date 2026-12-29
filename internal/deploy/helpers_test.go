@@ -101,7 +101,7 @@ func (w *world) push(archive []byte, rev string) (*recorder, error) {
 	return rep, nil
 }
 
-func (w *world) get(host, path string) (code int, body string) { //nolint:unparam // the tests of this package all ask for one site
+func (w *world) get(host, path string) (code int, body string) {
 	w.t.Helper()
 
 	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, http.NoBody)
