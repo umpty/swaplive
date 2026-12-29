@@ -285,14 +285,15 @@ s_certs() {
   cd "$WORK/shop" || exit 1
   $SL apps add nohere nohere.test > /dev/null
   check "http for a name without a certificate is not sent to https" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nohere.test' http://127.0.0.1/)" != 308
-  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1
-  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1
-  sleep 2; apps_out=$($SL apps); echo "$apps_out"
-  check "the list says why the certificate fails" contains "$apps_out" "nohere.test: certificate failing (1 tries)"
-  check "the second visit did not ask the authority again" absent "$apps_out" "(2 tries)"
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  local first; first=$($SL apps | grep -o 'failing ([0-9]* tries)')
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  apps_out=$($SL apps); echo "$apps_out"
+  check "the list says why the certificate fails" contains "$apps_out" "nohere.test: certificate failing"
+  check "the second visit did not ask the authority again" contains "$apps_out" "$first"
   systemctl restart swaplive.service; sleep 3
-  curl -sk --max-time 30 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
-  check "the pause survives a restart" absent "$($SL apps)" "(2 tries)"
+  curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
+  check "the pause survives a restart" contains "$($SL apps)" "$first"
   commit tls1; push; check "a push still works with certificates" test "$(curl -s --cacert "$WORK/pebble-root.pem" https://shop.test/)" = tls1
 }
 

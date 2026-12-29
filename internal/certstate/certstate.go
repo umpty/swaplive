@@ -63,6 +63,14 @@ func (b *Book) Failed(name, reason string) error {
 	defer b.mu.Unlock()
 
 	entry := b.entries[name]
+	if !entry.OK && entry.Failures > 0 && b.now().Before(entry.Next) {
+		// the same attempt reports its failure more than once: it counts once
+		entry.Reason = reason[:min(len(reason), maxReason)]
+		b.entries[name] = entry
+
+		return b.save()
+	}
+
 	entry.OK, entry.Failures, entry.Last = false, entry.Failures+1, b.now()
 
 	pause := firstPause

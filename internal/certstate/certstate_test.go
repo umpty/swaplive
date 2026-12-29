@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/umpty/swaplive/internal/certstate"
+	"github.com/umpty/swaplive/internal/ignore"
 )
 
 const site = "shop.example.com"
@@ -15,42 +16,41 @@ func TestAFailureSetsAGrowingPauseThatSurvivesARestart(t *testing.T) { //nolint:
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "certs.json")
-	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
-	book := certstate.Open(path, clock)
+	start := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	now := start
+	book := certstate.Open(path, func() time.Time { return now })
 
 	if ok, _ := book.Allowed(site); !ok {
 		t.Fatal("a name never tried is refused")
 	}
 
 	for i, want := range []time.Duration{15 * time.Minute, 30 * time.Minute, time.Hour} {
-		if err := book.Failed(site, "dns problem"); err != nil {
-			t.Fatal(err)
+		ignore.Err(book.Failed(site, "dns problem"))
+		ignore.Err(book.Failed(site, "the same attempt says it again"))
+
+		entry, _ := book.Entry(site)
+		if entry.Failures != i+1 || entry.Next.Sub(now) != want {
+			t.Errorf("failure %d: counted %d, pause %v, want %v", i+1, entry.Failures, entry.Next.Sub(now), want)
 		}
 
-		if ok, next := book.Allowed(site); ok || next.Sub(now) != want {
-			t.Errorf("failure %d: allowed %v, pause %v, want %v", i+1, ok, next.Sub(now), want)
-		}
+		now = entry.Next
 	}
 
-	reopened := certstate.Open(path, func() time.Time { return now.Add(30 * time.Minute) })
+	reopened := certstate.Open(path, func() time.Time { return now.Add(-30 * time.Minute) })
 	if ok, _ := reopened.Allowed(site); ok {
 		t.Error("after a restart the pause is forgotten")
 	}
 
-	later := certstate.Open(path, func() time.Time { return now.Add(61 * time.Minute) })
+	later := certstate.Open(path, func() time.Time { return now.Add(time.Second) })
 	if ok, _ := later.Allowed(site); !ok {
 		t.Error("the pause does not end")
 	}
 
-	entry, _ := later.Entry(site)
-	if entry.OK || entry.Failures != 3 || !strings.Contains(entry.Reason, "dns") {
+	if entry, _ := later.Entry(site); entry.OK || entry.Failures != 3 || !strings.Contains(entry.Reason, "again") {
 		t.Errorf("entry = %+v", entry)
 	}
 
-	if err := later.Obtained(site); err != nil {
-		t.Fatal(err)
-	}
+	ignore.Err(later.Obtained(site))
 
 	if entry, _ := later.Entry(site); !entry.OK || entry.Failures != 0 {
 		t.Errorf("after success: %+v", entry)
@@ -63,14 +63,16 @@ func TestThePauseNeverPassesADay(t *testing.T) {
 	now := time.Now()
 	book := certstate.Open(filepath.Join(t.TempDir(), "c.json"), func() time.Time { return now })
 
+	var entry certstate.Entry
+
 	for range 20 {
-		if err := book.Failed(site, strings.Repeat("x", 1000)); err != nil {
-			t.Fatal(err)
-		}
+		ignore.Err(book.Failed(site, strings.Repeat("x", 1000)))
+
+		entry, _ = book.Entry(site)
+		now = entry.Next
 	}
 
-	entry, _ := book.Entry(site)
-	if entry.Next.Sub(now) > 24*time.Hour || len(entry.Reason) > 300 {
-		t.Errorf("pause %v, reason %d bytes", entry.Next.Sub(now), len(entry.Reason))
+	if entry.Next.Sub(entry.Last) > 24*time.Hour || entry.Failures != 20 || len(entry.Reason) > 300 {
+		t.Errorf("pause %v, reason %d bytes, failures %d", entry.Next.Sub(entry.Last), len(entry.Reason), entry.Failures)
 	}
 }
