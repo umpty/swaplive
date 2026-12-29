@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: tests/lab/run.sh first back ssh secrets isolation printed port keeps lost migration settings damaged
+      - run: tests/lab/run.sh first back ssh secrets isolation printed port keeps lost migration settings damaged handover
   full:
     if: ${{ github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: tests/lab/run.sh first fifty back ssh secrets isolation printed timing port keeps lost migration settings remove damaged
+      - run: tests/lab/run.sh first fifty back ssh secrets isolation printed timing port keeps lost migration settings remove damaged handover
       - run: tests/lab/run.sh diskfull
       - run: tests/lab/run.sh first restart cut update before_reboot RESTART after_reboot
       - run: tests/lab/run.sh first back certs
