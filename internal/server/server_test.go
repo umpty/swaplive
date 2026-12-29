@@ -23,6 +23,12 @@ func TestMain(m *testing.M) {
 		return
 	}
 
+	if len(os.Args) > 3 && os.Args[1] == "serve" {
+		childServes(os.Args[3])
+
+		return
+	}
+
 	m.Run()
 }
 

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"strconv"
@@ -41,6 +42,8 @@ var ErrNotSocket = errors.New("exists and is not a socket")
 // Listeners are the three sockets of the server.
 type Listeners struct {
 	HTTP, HTTPS, Control net.Listener
+
+	ready *os.File
 }
 
 // Run serves until ctx ends. Sockets that systemd passed on are used as they are.
@@ -53,8 +56,18 @@ func Run(ctx context.Context, config *Config, logf func(string, ...any)) error {
 	return Serve(ctx, config, listeners, runner.Systemd{Self: config.Bin}, logf)
 }
 
+// RunWith is Run with another runner.
+func RunWith(ctx context.Context, config *Config, run runner.Runner, logf func(string, ...any)) error {
+	listeners, err := open(config) //nolint:contextcheck // the context of the request is kept in the change
+	if err != nil {
+		return err
+	}
+
+	return Serve(ctx, config, listeners, run, logf)
+}
+
 // Serve runs the server on listeners with a runner.
-func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.Runner, logf func(string, ...any)) error {
+func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.Runner, logf func(string, ...any)) error { //nolint:cyclop // it starts the parts and waits for the first reason to stop
 	store := state.Open(config.Root, os.Lchown)
 	router := proxy.NewRouter()
 	engine := deploy.New(store, run, router, config.Bin)
@@ -110,6 +123,13 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 	})
 
 	go engine.Reconcile(ctx)
+	announce(listeners.ready) //nolint:contextcheck // the context of the request is kept in the change
+
+	usr2 := make(chan os.Signal, 1)
+	signal.Notify(usr2, syscall.SIGUSR2)
+
+	defer signal.Stop(usr2)
+
 	go engine.Watch(ctx, watchEvery)
 
 	var result error
@@ -117,16 +137,24 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 	select {
 	case <-ctx.Done():
 	case result = <-errs:
+	case <-usr2:
+		if err := startSuccessor(config, &listeners); err != nil { //nolint:contextcheck // the context of the request is kept in the change
+			logf("handover failed, this process goes on: %v", err)
+
+			return nil
+		}
+
+		controlServer.StopAccepting()
 	}
 
-	stop(servers, engine) //nolint:contextcheck // the context of the request is kept in the change
+	stop(servers, engine, drain(config)) //nolint:contextcheck // the context of the request is kept in the change
 	wg.Wait()
 
 	return result
 }
 
-func stop(servers []*http.Server, engine *deploy.Engine) {
-	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+func stop(servers []*http.Server, engine *deploy.Engine, limit time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 
 	var wg sync.WaitGroup
@@ -140,6 +168,10 @@ func stop(servers []*http.Server, engine *deploy.Engine) {
 }
 
 func open(config *Config) (Listeners, error) {
+	if listeners, ok, err := handedOver(os.Getenv); ok || err != nil {
+		return listeners, err
+	}
+
 	if listeners, ok, err := inherited(config); ok || err != nil {
 		return listeners, err
 	}
@@ -234,4 +266,12 @@ func portOf(addr string) string {
 	}
 
 	return port
+}
+
+func drain(config *Config) time.Duration {
+	if config.Drain > 0 {
+		return time.Duration(config.Drain) * time.Second
+	}
+
+	return shutdownTimeout
 }

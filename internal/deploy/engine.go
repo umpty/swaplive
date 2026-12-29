@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/umpty/swaplive/internal/ignore"
@@ -83,12 +85,18 @@ func (e *Engine) begin(app, what string) (func(), error) {
 		return nil, failf("%s is busy with %s since %s, try again when it is done", app, busy.what, humanAge(time.Since(busy.since)))
 	}
 
+	unlock, err := e.lockFile(app)
+	if err != nil {
+		return nil, err
+	}
+
 	e.busy[app] = job{what: what, since: time.Now()}
 
 	return func() {
 		e.mu.Lock()
 		delete(e.busy, app)
 		e.mu.Unlock()
+		unlock()
 	}, nil
 }
 
@@ -300,4 +308,23 @@ func (e *Engine) appsOf() ([]state.App, error) {
 	}
 
 	return apps, err //nolint:wrapcheck // the store names what it was reading
+}
+
+// lockFile keeps two server processes, the old and the new one during an update, from changing one app at once.
+func (e *Engine) lockFile(app string) (func(), error) {
+	file, err := os.Open(e.Store.AppDir(app))
+	if err != nil {
+		return func() {}, nil //nolint:nilerr // an app that is being added has no directory yet
+	}
+
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		ignore.Err(file.Close())
+
+		return nil, failf("%s is being changed by another process of swaplive (an update is under way), try again in a moment", app)
+	}
+
+	return func() {
+		ignore.Err(syscall.Flock(int(file.Fd()), syscall.LOCK_UN))
+		ignore.Err(file.Close())
+	}, nil
 }
