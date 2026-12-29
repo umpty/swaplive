@@ -122,7 +122,7 @@ func TestHookSendsTheCommitAndRelaysTheAnswer(t *testing.T) {
 
 	repo, rev := commit(t, dir)
 	socket, router := startServer(t, dir)
-	options := hook.Options{Socket: socket, Branch: "main", App: "shop", GitDir: filepath.Join(repo, ".git")}
+	options := hook.Options{Socket: socket, Branch: "main", App: "shop", GitDir: filepath.Join(repo, ".git"), Listening: func() bool { return true }}
 	getenv := func(string) string { return "198.51.100.4 5000 192.0.2.7 22" }
 	zero := strings.Repeat("0", 40)
 
