@@ -182,6 +182,12 @@ func checkSocket(options *Options, old *server.Config) error {
 		return nil
 	}
 
+	// The socket file outlives the units: when our own unit names it, it is ours.
+	unit, err := os.ReadFile(filepath.Join(options.UnitDir, socketName))
+	if err == nil && strings.HasPrefix(string(unit), marker) && strings.Contains(string(unit), "ListenStream="+options.Socket+"\n") {
+		return nil
+	}
+
 	if _, err := os.Lstat(options.Socket); err == nil {
 		return refuse("%s is there already and swaplive did not place it. Choose another path with --socket", options.Socket)
 	}

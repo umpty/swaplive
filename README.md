@@ -135,10 +135,9 @@ Databases, several servers, containers, a web page, building for other platforms
 
 ```sh
 make check
-tests/lab/run.sh first back
 ```
 
-The second one needs Docker and runs the scenarios in a container with systemd. See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

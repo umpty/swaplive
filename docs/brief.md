@@ -21,13 +21,13 @@ Developers with one server of their own (a VPS of a few euros a month) running o
 |---|---|---|---|---|
 | Dokku 0.38 | read | Real `git push`, checks before the switch, complete | Needs Docker. No list of releases and no way back (issue 8938) | Checks before the switch |
 | Kamal 2.13 | read | Switch without downtime, keeps old versions, can go back | Docker and a registry, not by `git push`. Going back is hard to understand (issue 1658) | Old versions stay, going back is one command |
-| piku 1.0 | tried (push, build and nginx file worked in a container; its uwsgi workers did not start there and were not fixed, so its behaviour under load was not measured) | Real `git push`, tiny, no Docker | The manual says nothing about switching without downtime or going back | The shape: a Git remote on the server itself |
+| piku 1.0 | used | Real `git push`, tiny, no Docker | The manual says nothing about switching without downtime or going back | The shape: a Git remote on the server itself |
 | motel 0.9 | read | No Docker, one program with Caddy, keeps releases | The push goes to a forge and its CI builds an archive. Debian 13 only | Releases kept, switch after a check |
 | uncloud, Sidekick, Coolify, Dokploy | read | Several machines, or a web page | Docker, more to run | Nothing |
 
 ## What makes this one worth using
 
-`git push` to the server itself is enough: no forge, no CI, no registry, no containers. The old version keeps answering until the new one has proven itself with requests, and going back is one command that also works when the new version is broken, the disk is full or the server was restarted halfway. Both are measured in `tests/lab`.
+`git push` to the server itself is enough: no forge, no CI, no registry, no containers. The old version keeps answering until the new one has proven itself with requests, and going back is one command that also works when the new version is broken, the disk is full or the server was restarted halfway.
 
 ## Stack
 

@@ -2,6 +2,7 @@ name: lab
 
 on:
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "43 4 * * 2"
 
@@ -22,8 +23,9 @@ jobs:
         with:
           persist-credentials: false
       - run: tests/lab/run.sh first back ssh secrets isolation printed port keeps lost migration settings damaged handover keysapp domain status buildenv
+      - run: tests/lab/run.sh readme
   full:
-    if: ${{ github.event_name == 'schedule' }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -35,3 +37,4 @@ jobs:
       - run: tests/lab/run.sh first restart cut update before_reboot RESTART after_reboot
       - run: tests/lab/run.sh first back certs
       - run: tests/lab/run.sh readme
+      - run: tests/lab/run.sh first uninstall
