@@ -91,7 +91,7 @@ func TestStartRunsAsTheAppUserWithHardening(t *testing.T) {
 	for _, want := range []string{
 		"--unit=swaplive-shop.3", "--collect", "--property=User=sl-shop", "--property=NoNewPrivileges=yes", "--property=ProtectSystem=strict",
 		"--property=PrivateTmp=yes", "--property=ProtectHome=yes", "--property=ReadWritePaths=/var/lib/swaplive/apps/shop/data",
-		"--property=Environment=PORT=4000", "--property=Restart=always", "--property=StartLimitIntervalSec=0", "--expand-environment=no", "-- /usr/local/bin/swaplive run --env /var/lib/swaplive/apps/shop/releases/3/env.json -- ./app",
+		"--property=Environment=PORT=4000", "--property=Restart=always", "--property=RestartSec=2", "--property=RestartMaxDelaySec=10", "--property=StartLimitIntervalSec=0", "--expand-environment=no", "-- /usr/local/bin/swaplive run --env /var/lib/swaplive/apps/shop/releases/3/env.json -- ./app",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the start command lacks %q:\n%s", want, got)
