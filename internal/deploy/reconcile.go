@@ -137,7 +137,7 @@ func (e *Engine) restart(ctx context.Context, app state.App) error { //nolint:go
 		return fmt.Errorf("release %d: %w", release.N, err)
 	}
 
-	port, err := freePort() //nolint:contextcheck // the context of the request is kept in the change
+	port, err := e.port() //nolint:contextcheck // the context of the request is kept in the change
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,10 @@ func (e *Engine) restart(ctx context.Context, app state.App) error { //nolint:go
 
 	limit := time.Duration(c.cfg.CheckTimeout) * secondsPerStep
 
-	if _, err := probe(ctx, port, c.cfg.Check, limit, func() bool { return e.Run.Active(ctx, c.unit) }); err != nil {
+	active := func() bool { return e.Run.Active(ctx, c.unit) }
+	own := func() (bool, error) { return e.Run.Listens(ctx, c.unit, port) }
+
+	if _, err := probe(ctx, port, c.cfg.Check, limit, active, own); err != nil {
 		ignore.Err(e.Run.Stop(ctx, c.unit))
 
 		return fmt.Errorf("release %d did not come up: %w", release.N, err)

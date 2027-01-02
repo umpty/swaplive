@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,7 +34,9 @@ type Local struct {
 type proc struct {
 	cmd  *exec.Cmd
 	logs *bytes.Buffer
-	done chan struct{}
+	// notes is where the test application says that it listens.
+	notes string
+	done  chan struct{}
 }
 
 // New returns an empty Local.
@@ -93,7 +96,13 @@ func (l *Local) Start(_ context.Context, job runner.Job) error { //nolint:gocrit
 		return err
 	}
 
-	process := &proc{cmd: cmd, logs: &bytes.Buffer{}, done: make(chan struct{})}
+	notes, err := os.MkdirTemp("", "swaplive-notes-")
+	if err != nil {
+		return fmt.Errorf("notes: %w", err)
+	}
+
+	cmd.Env = append(cmd.Env, notesEnv+"="+notes)
+	process := &proc{cmd: cmd, logs: &bytes.Buffer{}, notes: notes, done: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = &lockedWriter{mu: &l.mu, buf: process.logs}, &lockedWriter{mu: &l.mu, buf: process.logs}
 
 	l.mu.Lock()
@@ -148,11 +157,28 @@ func (l *Local) Stop(_ context.Context, unit string) error {
 	ignore.Err(syscall.Kill(-process.cmd.Process.Pid, syscall.SIGTERM))
 	<-process.done
 
+	ignore.Err(os.RemoveAll(process.notes))
+
 	l.mu.Lock()
 	delete(l.procs, unit)
 	l.mu.Unlock()
 
 	return nil
+}
+
+// Listens reports whether the test application of the unit said that it listens on the port.
+func (l *Local) Listens(_ context.Context, unit string, port int) (bool, error) {
+	l.mu.Lock()
+	process := l.procs[unit]
+	l.mu.Unlock()
+
+	if process == nil {
+		return false, nil
+	}
+
+	_, err := os.Stat(noteName(process.notes, process.cmd.Process.Pid, strconv.Itoa(port)))
+
+	return err == nil, nil
 }
 
 // Active reports whether a unit still runs.

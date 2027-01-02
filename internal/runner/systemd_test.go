@@ -16,6 +16,8 @@ import (
 	"github.com/umpty/swaplive/internal/runner"
 )
 
+const toolCtl = "systemctl"
+
 const toolRun = "systemd-run"
 
 const exitZero = "exit 0"
@@ -45,7 +47,7 @@ func newStubs(t *testing.T, scripts map[string]string) *stubs {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "log")
 	defaults := map[string]string{
-		toolRun: exitZero, "systemctl": exitZero, "journalctl": "echo line1; echo line2", "id": "echo 123",
+		toolRun: exitZero, toolCtl: exitZero, "journalctl": "echo line1; echo line2", "id": "echo 123",
 		"useradd": exitZero, "userdel": exitZero, "getent": "echo 'sl-shop:x:1:1:placed by swaplive:/h:/bin/false'",
 	}
 
@@ -160,7 +162,7 @@ func TestStopActiveUnitsLogsAndUsers(t *testing.T) {
 	t.Parallel()
 
 	s := newStubs(t, map[string]string{
-		"systemctl": `case "$1" in list-units) echo "swaplive-shop.3-4000.service loaded active running x"; echo "swaplive-other.1.service loaded active running y";; stop) echo "Unit not loaded" >&2; exit 5;; esac`,
+		toolCtl: `case "$1" in list-units) echo "swaplive-shop.3-4000.service loaded active running x"; echo "swaplive-other.1.service loaded active running y";; stop) echo "Unit not loaded" >&2; exit 5;; esac`,
 	})
 	ctx := context.Background()
 

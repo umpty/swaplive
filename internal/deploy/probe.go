@@ -21,7 +21,7 @@ const (
 	exitedLimit  = 2
 )
 
-func probe(ctx context.Context, port int, path string, limit time.Duration, active func() bool) (time.Duration, error) {
+func probe(ctx context.Context, port int, path string, limit time.Duration, active func() bool, own func() (bool, error)) (time.Duration, error) {
 	started := time.Now()
 	client := &http.Client{
 		Timeout:       probeTimeout,
@@ -44,13 +44,13 @@ func probe(ctx context.Context, port int, path string, limit time.Duration, acti
 		}
 
 		status, err := get(ctx, client, address)
-		if err == nil && status >= 200 && status < 300 {
+		if why := refused(status, err, own); why == "" {
 			if good++; good >= probeStreak { //nolint:gocritic // the count and the test belong together
 				return time.Since(started), nil
 			}
 		} else {
 			good = 0
-			last = describe(status, err)
+			last = why
 		}
 
 		time.Sleep(probeEvery)
@@ -85,4 +85,21 @@ func get(ctx context.Context, client *http.Client, address string) (int, error) 
 	ignore.Err(response.Body.Close())
 
 	return response.StatusCode, nil
+}
+
+// refused says why an answer does not count, or nothing when it does.
+func refused(status int, err error, own func() (bool, error)) string {
+	if err != nil || status < 200 || status >= 300 {
+		return describe(status, err)
+	}
+
+	ours, ownErr := own()
+	switch {
+	case ownErr != nil:
+		return "could not check who listens on the port: " + ownErr.Error()
+	case !ours:
+		return "another program answers on this port, not the new version"
+	}
+
+	return ""
 }
