@@ -414,7 +414,8 @@ func (c *change) trial() (port int, took time.Duration, err error) {
 		}
 
 		wrote := c.lastWords()
-		if try == portTries || !c.takenByAnother(port) {
+		taken := c.takenByAnother(port)
+		if try == portTries || c.ctx.Err() != nil || (!taken && !saysPortInUse(wrote)) {
 			return 0, 0, c.explain(err, wrote)
 		}
 
@@ -436,4 +437,11 @@ func (c *change) takenByAnother(port int) bool {
 	ignore.Err(listener.Close())
 
 	return false
+}
+
+// saysPortInUse recognises a release that could not have its port, also when whoever held it is gone again.
+func saysPortInUse(logs string) bool {
+	lower := strings.ToLower(logs)
+
+	return strings.Contains(lower, "address already in use") || strings.Contains(lower, "eaddrinuse")
 }

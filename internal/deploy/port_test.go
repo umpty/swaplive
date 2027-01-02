@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/runner"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
 )
 
@@ -105,4 +106,55 @@ func freeTestPort(t *testing.T) int {
 	}
 
 	return address.Port
+}
+
+// releasing lets go of the port as soon as the release is stopped, like a passing connection that holds it for a moment.
+type releasing struct {
+	runner.Runner
+
+	holder net.Listener
+}
+
+func (r *releasing) Stop(ctx context.Context, unit string) error {
+	ignore.Err(r.holder.Close())
+
+	return r.Runner.Stop(ctx, unit) //nolint:wrapcheck // the test wants the error as it is
+}
+
+func TestAReleaseThatCouldNotHaveItsPortGetsAnotherEvenWhenThePortIsFreeAgain(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	holder, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	address, ok := holder.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("not a tcp address")
+	}
+
+	var picked int
+
+	w.engine.Run = &releasing{Runner: w.run, holder: holder}
+	w.engine.Port = func() (int, error) {
+		picked++
+		if picked == 1 {
+			return address.Port, nil
+		}
+
+		return freeTestPort(t), nil
+	}
+
+	rep := &recorder{confirm: true}
+	if err := w.engine.Deploy(context.Background(), "shop", deployRequest(runnertest.Commit("v2", good)), rep); err != nil {
+		t.Fatalf("push: %v\n%s", err, rep.text())
+	}
+
+	w.serves("v2")
 }
