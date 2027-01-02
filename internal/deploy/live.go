@@ -39,8 +39,8 @@ func (e *Engine) Deploy(ctx context.Context, app string, req Request, rep Report
 		return err
 	}
 
-	if note := pushNote(&c.app); c.app.LastPush.Rev != "" && !c.app.LastPush.Seen {
-		rep.Say(strings.TrimSpace(note))
+	if c.app.LastPush.Rev != "" && !e.seen(&c.app) {
+		rep.Say(strings.TrimSpace(e.pushNote(&c.app)))
 	}
 
 	if err := c.deploy(req); err != nil { //nolint:contextcheck // the context of the request is kept in the change
@@ -57,6 +57,8 @@ func (c *change) deploy(req Request) error {
 	}
 
 	c.sayf("receiving %s as release %d  %s", shortOf(req.Rev), c.rel.N, c.rel.Subject)
+
+	c.pushed = true
 
 	if err := c.unpack(req); err != nil {
 		return err
@@ -246,6 +248,11 @@ func (c *change) switchTo(port int, emergency bool) error {
 
 	previous := c.app.Live
 	fresh.Live = state.Instance{N: c.rel.N, Port: port, Unit: c.unit}
+
+	if c.pushed {
+		// Part of the switch itself: the new release is never live without this note.
+		fresh.LastPush = state.Push{Rev: c.rel.Rev, Release: c.rel.N}
+	}
 
 	if err := c.e.Store.SaveApp(&fresh, emergency); err != nil {
 		return fmt.Errorf("record the switch: %w", err)

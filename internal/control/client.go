@@ -30,11 +30,21 @@ func dial(socket string) (net.Conn, error) {
 
 // Call sends a request and prints the answer: lines for people to stderr, results to stdout. It returns the exit code.
 func Call(socket string, request Request, tar io.Reader, stdout, stderr io.Writer) (int, error) { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
-	return CallConfirm(socket, request, tar, stdout, stderr, nil)
+	return CallPush(socket, request, tar, stdout, stderr, Pusher{})
 }
 
-// CallConfirm is Call, and asks confirm before it gives the go for the switch. A nil confirm always says yes.
-func CallConfirm(socket string, request Request, tar io.Reader, stdout, stderr io.Writer, confirm func() bool) (int, error) { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
+// Pusher answers the two questions a push is asked. A nil answer means yes.
+type Pusher struct {
+	// Go says whether the switch may happen.
+	Go func() bool
+	// Seen says, after the last line, whether the person who pushed got to see it.
+	Seen func() bool
+}
+
+func yes(question func() bool) bool { return question == nil || question() }
+
+// CallPush is Call, and answers what the server asks a push.
+func CallPush(socket string, request Request, tar io.Reader, stdout, stderr io.Writer, pusher Pusher) (int, error) { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
 	conn, err := dial(socket)
 	if err != nil {
 		return 1, fmt.Errorf("cannot reach the swaplive server at %s: %w", socket, err)
@@ -47,17 +57,27 @@ func CallConfirm(socket string, request Request, tar io.Reader, stdout, stderr i
 		return 1, fmt.Errorf("encode: %w", err)
 	}
 
-	if _, err := conn.Write(append(head, '\n')); err != nil {
-		return 1, fmt.Errorf("send: %w", err)
+	if _, sendErr := conn.Write(append(head, '\n')); sendErr != nil {
+		return 1, fmt.Errorf("send: %w", sendErr)
 	}
 
 	if tar != nil {
-		if err := upload(conn, tar); err != nil {
-			return afterBrokenUpload(conn, err, stdout, stderr)
+		if uploadErr := upload(conn, tar); uploadErr != nil {
+			return afterBrokenUpload(conn, uploadErr, stdout, stderr)
 		}
 	}
 
-	return listen(conn, stdout, stderr, confirm)
+	pushing := Pusher{}
+	if request.Cmd == CmdDeploy {
+		pushing = pusher
+	}
+
+	code, err := listen(conn, stdout, stderr, pushing)
+	if err == nil && code == 0 && request.Cmd == CmdDeploy {
+		tell(conn, yes(pushing.Seen))
+	}
+
+	return code, err
 }
 
 func upload(conn net.Conn, tar io.Reader) error {
@@ -70,7 +90,7 @@ func upload(conn net.Conn, tar io.Reader) error {
 	return chunks.end()
 }
 
-func listen(conn net.Conn, stdout, stderr io.Writer, confirm func() bool) (int, error) {
+func listen(conn net.Conn, stdout, stderr io.Writer, pusher Pusher) (int, error) {
 	reader := bufio.NewReaderSize(conn, headerMax)
 
 	for {
@@ -90,7 +110,7 @@ func listen(conn net.Conn, stdout, stderr io.Writer, confirm func() bool) (int, 
 		case EventOut:
 			text.Print(stdout, event.S)
 		case EventReady:
-			answer := ignore.Val(json.Marshal(Go{Go: confirm == nil || confirm()}))
+			answer := ignore.Val(json.Marshal(Go{Go: yes(pusher.Go)}))
 			_ = ignore.Val(conn.Write(append(answer, '\n')))
 		case EventDone:
 			if event.S != "" {
@@ -112,9 +132,20 @@ func afterBrokenUpload(conn net.Conn, cause error, stdout, stderr io.Writer) (in
 		text.Printf(stderr, "swaplive: %v\n", cause)
 	}
 
-	if code, err := listen(conn, stdout, stderr, nil); err == nil {
+	if code, err := listen(conn, stdout, stderr, Pusher{}); err == nil {
 		return max(code, 1), nil
 	}
 
 	return 1, cause
+}
+
+const recordWait = 15 * time.Second
+
+// tell gives the last answer and waits until the server has noted it and closed the connection.
+func tell(conn net.Conn, seen bool) {
+	answer := ignore.Val(json.Marshal(Go{Go: seen}))
+	_ = ignore.Val(conn.Write(append(answer, '\n')))
+
+	ignore.Err(conn.SetReadDeadline(time.Now().Add(recordWait)))
+	_ = ignore.Val(io.Copy(io.Discard, conn))
 }

@@ -83,7 +83,7 @@ func update(options Options, newRev, ref string, stdout, stderr io.Writer, geten
 		Hint: control.Hint(account, getenv), Tar: true,
 	}
 
-	code, err := control.CallConfirm(options.Socket, request, archive, stdout, stderr, options.confirm(stderr, getenv))
+	code, err := control.CallPush(options.Socket, request, archive, stdout, stderr, options.pusher(stderr, getenv))
 	if err != nil {
 		text.Printf(stderr, "swaplive: %v\n", err)
 
@@ -159,13 +159,13 @@ func (a *archive) Read(p []byte) (int, error) {
 
 const pause = 300 * time.Millisecond
 
-// confirm writes a line to the pusher and then looks whether git, which relays it, is still there.
-// When the connection is gone git ends on that write, and the hook has lost its parent.
-func (o *Options) confirm(stderr io.Writer, getenv func(string) string) func() bool {
+// pusher looks whether the person who pushed is still there: before the switch, after writing a line that git has
+// to relay, and once more after the last line. When the connection is gone git ends on a write, and the hook has
+// lost its parent.
+func (o *Options) pusher(stderr io.Writer, getenv func(string) string) control.Pusher {
 	parent := os.Getppid()
 
-	return func() bool {
-		text.Println(stderr, "all checks passed, switching now")
+	there := func() bool {
 		time.Sleep(pause)
 
 		if o.Listening != nil {
@@ -173,6 +173,15 @@ func (o *Options) confirm(stderr io.Writer, getenv func(string) string) func() b
 		}
 
 		return connectionAlive(getenv) && os.Getppid() == parent
+	}
+
+	return control.Pusher{
+		Go: func() bool {
+			text.Println(stderr, "all checks passed, switching now")
+
+			return there()
+		},
+		Seen: there,
 	}
 }
 

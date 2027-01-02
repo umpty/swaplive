@@ -496,6 +496,9 @@ s_status() {
   out=$(ssh_ship status shop); echo "$out"
   check "status says what is live" contains "$out" "is live (running)"
   check "status says how the last push ended" contains "$out" "last push"
+  cd "$WORK/shop" || exit 1
+  commit st1; push; out=$(ssh_ship status shop); echo "$out"
+  check "a push over ssh that ran through is seen to its end" absent "$out" "not seen"
 }
 
 s_buildenv() {
