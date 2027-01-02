@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/umpty/swaplive/internal/deploy"
 	"github.com/umpty/swaplive/internal/ignore"
 )
 
@@ -119,17 +120,22 @@ func startSuccessor(config *Config, listeners *Listeners) error {
 
 	go func() { ignore.Err(command.Wait()) }()
 
-	ready := make(chan struct{})
+	ready := make(chan bool, 1)
 
+	// A process that ends closes the pipe without writing: only the byte means that it serves.
 	go func() {
-		_ = ignore.Val(reader.Read(make([]byte, 1)))
+		n := ignore.Val(reader.Read(make([]byte, 1)))
 
-		close(ready)
+		ready <- n == 1
 	}()
 
 	select {
-	case <-ready:
-		return nil
+	case serves := <-ready:
+		if serves {
+			return nil
+		}
+
+		return fmt.Errorf("%w: it ended before it served", ErrHandover)
 	case <-time.After(readyWait):
 		return fmt.Errorf("%w: no sign of life in %s", ErrHandover, readyWait)
 	}
@@ -180,4 +186,29 @@ func announce(ready *os.File) {
 	}
 
 	notify("READY=1")
+}
+
+// handOver waits until nothing is being changed, then lets a new process take over. When that fails, this one goes on.
+func handOver(ctx context.Context, config *Config, engine *deploy.Engine, listeners *Listeners) error {
+	if err := engine.Quiesce(ctx); err != nil {
+		return fmt.Errorf("%w: %w", ErrHandover, err)
+	}
+
+	if err := startSuccessor(latest(config), listeners); err != nil { //nolint:contextcheck // the successor outlives this process
+		engine.Resume()
+
+		return err
+	}
+
+	return nil
+}
+
+// latest is the configuration on disk, which install may have changed since this process started.
+func latest(config *Config) *Config {
+	fresh, err := LoadConfig(config.Root)
+	if err != nil {
+		return config
+	}
+
+	return &fresh
 }

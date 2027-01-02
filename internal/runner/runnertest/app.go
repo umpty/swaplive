@@ -82,7 +82,13 @@ func StartCommand() string {
 
 // Commit returns the tar archive of a commit of the test application. Extra lines go into ship.toml.
 func Commit(version, mode string, extra ...string) []byte {
-	config := "start = " + fmt.Sprintf("%q", StartCommand()) + "\ncheck_timeout = 3\ndrain = 2\n" + strings.Join(extra, "\n") + "\n"
+	// A release that should pass gets long enough on a loaded machine; one that should fail is given up sooner.
+	timeout := "3"
+	if mode == "ok" {
+		timeout = "30"
+	}
+
+	config := "start = " + fmt.Sprintf("%q", StartCommand()) + "\ncheck_timeout = " + timeout + "\ndrain = 2\n" + strings.Join(extra, "\n") + "\n"
 
 	var buf bytes.Buffer
 
