@@ -33,6 +33,8 @@ type Systemd struct {
 	Self string
 	// Dir is where the tools of systemd are looked for. Empty means the search path.
 	Dir string
+	// Proc and Cgroups are where the kernel tells who listens. Empty means the usual places.
+	Proc, Cgroups string
 }
 
 func (s Systemd) tool(name string) string {

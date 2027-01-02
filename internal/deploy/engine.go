@@ -39,6 +39,8 @@ type Engine struct {
 	Self   string
 	Ship   Ship
 	Logf   func(format string, args ...any)
+	// Port picks the port a release is to listen on. Nil asks the system for a free one.
+	Port func() (int, error)
 	// Heir says that this process took over from another one that may still be finishing old releases.
 	Heir bool
 
@@ -369,4 +371,12 @@ func (e *Engine) Resume() {
 	defer e.mu.Unlock()
 
 	e.closing = false
+}
+
+func (e *Engine) port() (int, error) {
+	if e.Port != nil {
+		return e.Port()
+	}
+
+	return freePort()
 }

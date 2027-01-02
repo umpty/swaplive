@@ -3,9 +3,12 @@ package runnertest
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -69,7 +72,13 @@ func RunApp() bool {
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { text.Println(w, version) })
 
-	err := http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), mux) //nolint:gosec // a test application
+	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:"+os.Getenv("PORT"))
+	if err == nil {
+		note(os.Getenv("PORT"))
+
+		err = http.Serve(listener, mux) //nolint:gosec // a test application
+	}
+
 	text.Println(os.Stderr, err)
 
 	return true
@@ -102,4 +111,20 @@ func Commit(version, mode string, extra ...string) []byte {
 	ignore.Err(writer.Close())
 
 	return buf.Bytes()
+}
+
+const (
+	notesEnv = "SWAPLIVE_TEST_NOTES"
+	noteMode = 0o600
+)
+
+func noteName(dir string, pid int, port string) string {
+	return filepath.Join(dir, fmt.Sprintf("listens-%d-%s", pid, port))
+}
+
+// note tells the test runner that this process listens on the port.
+func note(port string) {
+	if dir := os.Getenv(notesEnv); dir != "" {
+		ignore.Err(os.WriteFile(noteName(dir, os.Getpid(), port), nil, noteMode))
+	}
 }

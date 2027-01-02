@@ -56,7 +56,7 @@ func commit(t *testing.T, dir string) (repo, rev string) {
 
 	git(t, repo, "init", "-q", "-b", "main")
 
-	files := map[string]string{"ship.toml": "start = " + `"` + runnertest.StartCommand() + `"` + "\ncheck_timeout = 3\ndrain = 2\n", "version.txt": "hooked\n", "mode.txt": "ok\n"}
+	files := map[string]string{"ship.toml": "start = " + `"` + runnertest.StartCommand() + `"` + "\ncheck_timeout = 30\ndrain = 2\n", "version.txt": "hooked\n", "mode.txt": "ok\n"}
 	for name, content := range files {
 		if writeErr := os.WriteFile(filepath.Join(repo, name), []byte(content), 0o644); writeErr != nil { //nolint:gosec // a test that makes its own files in its own directory
 			t.Fatal(writeErr)

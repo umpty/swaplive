@@ -35,6 +35,8 @@ type Runner interface {
 	Start(ctx context.Context, job Job) error
 	Stop(ctx context.Context, unit string) error
 	Active(ctx context.Context, unit string) bool
+	// Listens reports whether a connection to the port reaches the unit and no other program.
+	Listens(ctx context.Context, unit string, port int) (bool, error)
 	Units(ctx context.Context, prefix string) ([]string, error)
 	Logs(ctx context.Context, unit string, lines int) (string, error)
 	AddUser(ctx context.Context, name, home string) (Ident, error)

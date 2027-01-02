@@ -186,7 +186,7 @@ func (c *change) job(unit, command string, withEnv bool) runner.Job { //nolint:r
 }
 
 func (c *change) goLive(confirm, emergency bool) error { //nolint:revive // it names the one question the caller answers
-	port, err := freePort()
+	port, err := c.e.port()
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,8 @@ func (c *change) goLive(confirm, emergency bool) error { //nolint:revive // it n
 
 	limit := time.Duration(c.cfg.CheckTimeout) * secondsPerStep
 
-	took, err := probe(c.ctx, port, c.cfg.Check, limit, func() bool { return c.e.Run.Active(c.ctx, c.unit) })
+	took, err := probe(c.ctx, port, c.cfg.Check, limit, func() bool { return c.e.Run.Active(c.ctx, c.unit) },
+		func() (bool, error) { return c.e.Run.Listens(c.ctx, c.unit, port) })
 	if err != nil {
 		return c.explain(err)
 	}

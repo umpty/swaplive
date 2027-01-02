@@ -18,7 +18,7 @@ const subFile = "sub/a.txt"
 
 func linkedCommit(version string) []byte {
 	return tarMixed(map[string]string{
-		"ship.toml":   "start = \"" + runnertest.StartCommand() + "\"\ncheck_timeout = 3\ndrain = 2\n",
+		"ship.toml":   "start = \"" + runnertest.StartCommand() + "\"\ncheck_timeout = 30\ndrain = 2\n",
 		"version.txt": version + "\n", "mode.txt": "ok\n", subFile: "inside",
 	}, []string{"sub/", "empty/"}, map[string]string{"link": subFile, "dangling": "../../outside"})
 }

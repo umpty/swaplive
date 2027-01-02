@@ -56,7 +56,7 @@ git remote add live ship@203.0.113.7:shop
 git push live main
 ```
 
-`start` has to listen on `127.0.0.1:$PORT`. `check` is a path that answers 2xx when the application is ready. Keys of `ship.toml`:
+`start` has to listen on `127.0.0.1:$PORT` itself (in the process it starts or a child of it): an answer from any other program on that port does not count. `check` is a path that answers 2xx when the application is ready. Keys of `ship.toml`:
 
 | Key | Default | Meaning |
 |---|---|---|
