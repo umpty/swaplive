@@ -23,13 +23,13 @@ One program on the server, no Docker, no forge, no registry. A new version runs 
 On the server, as root, on Linux with systemd 254 or later. `git` has to be installed, and so do the languages and tools your applications build and run with (node, python3 and so on): swaplive does not bring them.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/umpty/install/main/install.sh | sh -s -- swaplive
+curl -fsSL https://raw.githubusercontent.com/umpty/install/main/install.sh | UMPTY_BIN=/usr/local/bin sh -s -- swaplive
 swaplive install --key /root/deploy.pub
 ```
 
 `--key` is a file on the server with the public key (one line) of whoever may push, for instance copied there with `scp ~/.ssh/id_ed25519.pub root@203.0.113.7:/root/deploy.pub`. `install` makes the user `ship`, the directories under `/var/lib/swaplive`, the units `swaplive.socket` and `swaplive.service`, and starts them. It never changes a user, file or unit that it did not make, and says so when one is in its way. If another program already holds port 80 or 443, `install` changes nothing, names that program and stops. Either run swaplive behind it (`--http 127.0.0.1:8080`, and let that server pass the sites to that address) or stop the other program yourself. Behind another web server an application is told `http` and the address of that server, not that of the visitor, so one that insists on https redirects in circles there.
 
-Run `swaplive install --key ...` again to update. Everything chosen before (ports, certificate authority, user) is kept; `--no-https` turns https off. The new process takes over the open sockets of the old one, so a new visitor is answered by the new process at once. An update that comes while a push is running waits for it, and pushes are refused for that moment. If the new program does not come up, the old one goes on. The old process only finishes the connections that are running, for at most 30 seconds (`--drain SECONDS` sets it): after that a download or WebSocket on it is cut.
+To update, run both lines again. Everything chosen before (ports, certificate authority, user) is kept; `--no-https` turns https off. The new process takes over the open sockets of the old one, so a new visitor is answered by the new process at once. An update that comes while a push is running waits for it, and pushes are refused for that moment. If the new program does not come up, the old one goes on. The old process only finishes the connections that are running, for at most 30 seconds (`--drain SECONDS` sets it): after that a download or WebSocket on it is cut.
 
 ## Use
 
