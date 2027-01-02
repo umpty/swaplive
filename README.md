@@ -4,8 +4,6 @@
 
 Deploy to your own small server with git push, without downtime and with a way back.
 
-Not released yet.
-
 ```
 $ git push live main
 remote: receiving 8f2c1e5 as release 14  Add coupons
