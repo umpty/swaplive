@@ -284,6 +284,8 @@ s_certs() {
   check "certificates are stored by swaplive only below its own directory" test -d /var/lib/swaplive/certs
   cd "$WORK/shop" || exit 1
   $SL apps add nohere nohere.test > /dev/null
+  sleep 40
+  check "a new name is asked for without any visitor" contains "$($SL apps)" "nohere.test: certificate failing"
   check "http for a name without a certificate is not sent to https" test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: nohere.test' http://127.0.0.1/)" != 308
   curl -sk --max-time 40 --resolve nohere.test:443:127.0.0.1 https://nohere.test/ > /dev/null 2>&1; sleep 2
   local first; first=$($SL apps | grep -o 'failing ([0-9]* tries)')

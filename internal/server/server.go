@@ -136,6 +136,10 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 
 	go engine.Watch(watching, watchEvery)
 
+	if handler.keep != nil {
+		go handler.keep(watching)
+	}
+
 	result := untilTheEnd(ctx, errs, update, func() error {
 		if err := handOver(ctx, config, engine, &listeners); err != nil {
 			return err
