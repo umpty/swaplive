@@ -98,7 +98,7 @@ swaplive apps remove shop shop                # the name twice; a copy of the da
 swaplive apps remove shop shop delete-data    # and the data with it
 ```
 
-Only these words work over ssh; anything else is refused and no shell is started. The key that `install` was given may run all of these; a key added with `keys add --app NAME` runs them for that application only. adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
+Only these words work over ssh; anything else is refused and no shell is started. The key that `install` was given may run all of these; a key added with `keys add --app NAME` runs them for that application only. Removing an application removes its keys. To change what a key may do, take its line out of `/var/lib/swaplive/ship/.ssh/authorized_keys` and add it again. adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
 
 ### Settings belong to a release
 
