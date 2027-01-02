@@ -204,3 +204,26 @@ func TestAnUpdateStartsOnlyWhenARunningPushIsDone(t *testing.T) { //nolint:paral
 		t.Errorf("after the failed update pushes are still refused: %q", out)
 	}
 }
+
+func TestAfterAHandoverThatFailedTheServerCanStillStop(t *testing.T) { //nolint:paralleltest // it sends a signal to the whole process
+	run := serveWith(t, "exit 1")
+	ignore.Err(syscall.Kill(os.Getpid(), syscall.SIGUSR2))
+	run.stillServes(t)
+
+	for range 3 {
+		if _, err := control.Call(run.socket, control.Request{Cmd: control.CmdApps, Sub: subList}, nil, io.Discard, io.Discard); err != nil {
+			t.Fatalf("command: %v", err)
+		}
+	}
+
+	run.stop()
+
+	select {
+	case err := <-run.done:
+		if err != nil {
+			t.Errorf("the server ended with %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server did not stop: passing the sockets on changed them for the process that kept them")
+	}
+}

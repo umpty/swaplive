@@ -22,6 +22,7 @@ import (
 
 const (
 	appShop  = "shop"
+	subList  = "list"
 	shopSite = "shop.test"
 	nobody   = "nobody-here-1234"
 	subAdd   = "add"
@@ -31,6 +32,12 @@ const (
 
 func TestMain(m *testing.M) {
 	if runnertest.RunApp() {
+		return
+	}
+
+	if dir := os.Getenv(askingEnv); dir != "" {
+		askAndReport(dir)
+
 		return
 	}
 

@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/umpty/swaplive/internal/deploy"
+	"github.com/umpty/swaplive/internal/envfile"
 	"github.com/umpty/swaplive/internal/ignore"
 )
 
@@ -102,19 +103,12 @@ func startSuccessor(config *Config, listeners *Listeners) error {
 
 	defer func() { ignore.Err(reader.Close()) }()
 
-	command := exec.CommandContext(context.Background(), config.Bin, "serve", "--root", config.Root) //nolint:gosec // the program that install placed
-	command.Env = append(os.Environ(), handoverEnv+"="+strings.Join(names, ","))
-	command.ExtraFiles = append(append([]*os.File{}, files...), writer)
-	command.Stdout, command.Stderr = os.Stdout, os.Stderr
-
-	err = command.Start()
+	err = spawn(config, names, append(files, writer))
 	ignore.Err(writer.Close())
 
 	if err != nil {
-		return fmt.Errorf("start the new process: %w", err)
+		return err
 	}
-
-	go func() { ignore.Err(command.Wait()) }()
 
 	ready := make(chan bool, 1)
 
@@ -137,6 +131,55 @@ func startSuccessor(config *Config, listeners *Listeners) error {
 	}
 }
 
+// spawn starts the program with files as its descriptors from 3 on. It does not use os/exec: that asks each file for
+// its descriptor in a way that switches a socket to blocking mode, also for this process, which goes on using it. An
+// accept that then waits in the kernel cannot be stopped, and this process would never leave.
+func spawn(config *Config, names []string, files []*os.File) error {
+	descriptors := []uintptr{0, 1, 2}
+
+	for _, file := range files {
+		number, err := descriptor(file)
+		if err != nil {
+			return fmt.Errorf("pass on %s: %w", file.Name(), err)
+		}
+
+		descriptors = append(descriptors, number)
+	}
+
+	environment := envfile.Environ(os.Environ(), map[string]string{handoverEnv: strings.Join(names, ",")})
+	arguments := []string{config.Bin, "serve", "--root", config.Root}
+
+	pid, err := syscall.ForkExec(config.Bin, arguments, &syscall.ProcAttr{Env: environment, Files: descriptors}) //nolint:gosec // the program that install placed
+	if err != nil {
+		return fmt.Errorf("start the new process: %w", err)
+	}
+
+	process, err := os.FindProcess(pid)
+	if err != nil {
+		return fmt.Errorf("find the new process: %w", err)
+	}
+
+	go func() { _ = ignore.Val(process.Wait()) }()
+
+	return nil
+}
+
+// descriptor is the number of an open file, read without changing anything about it.
+func descriptor(file *os.File) (uintptr, error) {
+	connection, err := file.SyscallConn()
+	if err != nil {
+		return 0, fmt.Errorf("reach the file: %w", err)
+	}
+
+	var number uintptr
+
+	if err := connection.Control(func(fd uintptr) { number = fd }); err != nil {
+		return 0, fmt.Errorf("read the descriptor: %w", err)
+	}
+
+	return number, nil
+}
+
 // handedOver takes the sockets that the process before this one passed on.
 func handedOver(getenv func(string) string) (Listeners, bool, error) {
 	var listeners Listeners
@@ -151,7 +194,12 @@ func handedOver(getenv func(string) string) (Listeners, bool, error) {
 	for i, name := range names {
 		fd := firstSocket + i
 
-		listener, err := net.FileListener(os.NewFile(uintptr(fd), name))
+		// Nothing that this process starts gets the sockets by accident, and the number it came in on is closed.
+		syscall.CloseOnExec(fd)
+		passed := os.NewFile(uintptr(fd), name)
+		listener, err := net.FileListener(passed)
+		ignore.Err(passed.Close())
+
 		if err != nil {
 			return listeners, true, fmt.Errorf("socket %s from the old process: %w", name, err)
 		}
@@ -166,6 +214,7 @@ func handedOver(getenv func(string) string) (Listeners, bool, error) {
 		}
 	}
 
+	syscall.CloseOnExec(firstSocket + len(names))
 	listeners.ready = os.NewFile(uintptr(firstSocket+len(names)), "ready")
 
 	return listeners, true, nil
@@ -190,7 +239,7 @@ func handOver(ctx context.Context, config *Config, engine *deploy.Engine, listen
 		return fmt.Errorf("%w: %w", ErrHandover, err)
 	}
 
-	if err := startSuccessor(latest(config), listeners); err != nil { //nolint:contextcheck // the successor outlives this process
+	if err := startSuccessor(latest(config), listeners); err != nil {
 		engine.Resume()
 
 		return err
