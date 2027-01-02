@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -188,25 +189,9 @@ func (c *change) job(unit, command string, withEnv bool) runner.Job { //nolint:r
 }
 
 func (c *change) goLive(confirm, emergency bool) error { //nolint:revive // it names the one question the caller answers
-	port, err := c.e.port()
+	port, took, err := c.trial()
 	if err != nil {
 		return err
-	}
-
-	c.unit = fmt.Sprintf("swaplive-%s.%d-%d", c.app.Name, c.rel.N, port)
-	job := c.job(c.unit, c.cfg.Start, true)
-	job.Env["PORT"] = strconv.Itoa(port)
-
-	if startErr := c.e.Run.Start(c.ctx, job); startErr != nil {
-		return failf("it did not start: %v", startErr)
-	}
-
-	limit := time.Duration(c.cfg.CheckTimeout) * secondsPerStep
-
-	took, err := probe(c.ctx, port, c.cfg.Check, limit, func() bool { return c.e.Run.Active(c.ctx, c.unit) },
-		func() (bool, error) { return c.e.Run.Listens(c.ctx, c.unit, port) })
-	if err != nil {
-		return c.explain(err)
 	}
 
 	c.sayf("started on trial, GET %s 200  %.1f s", c.cfg.Check, took.Seconds())
@@ -225,15 +210,24 @@ func (c *change) goLive(confirm, emergency bool) error { //nolint:revive // it n
 	return c.switchTo(port, emergency)
 }
 
-func (c *change) explain(err error) error {
-	logs, logErr := c.e.Run.Logs(context.WithoutCancel(c.ctx), c.unit, logLines)
-	if logErr != nil || strings.TrimSpace(logs) == "" {
+// lastWords is what the new version wrote last, read while its unit is still known.
+func (c *change) lastWords() string {
+	logs, err := c.e.Run.Logs(context.WithoutCancel(c.ctx), c.unit, logLines)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimRight(logs, "\n")
+}
+
+func (c *change) explain(err error, logs string) error {
+	if strings.TrimSpace(logs) == "" {
 		return err
 	}
 
 	c.sayf("what the new version wrote last:")
 
-	for line := range strings.SplitSeq(strings.TrimRight(logs, "\n"), "\n") {
+	for line := range strings.SplitSeq(logs, "\n") {
 		c.sayf("  %s", line)
 	}
 
@@ -391,4 +385,55 @@ func (c *change) buildSettings(job *runner.Job) (func(), error) {
 	job.EnvFile = path
 
 	return func() { ignore.Err(os.Remove(path)) }, nil
+}
+
+const portTries = 3
+
+// trial starts the release on a free port and waits until it passes its check. Another program can take the port
+// between the moment it is picked and the moment the release asks for it: then the release gets another one.
+func (c *change) trial() (port int, took time.Duration, err error) {
+	limit := time.Duration(c.cfg.CheckTimeout) * secondsPerStep
+
+	for try := 1; ; try++ {
+		if port, err = c.e.port(); err != nil {
+			return 0, 0, err
+		}
+
+		c.unit = fmt.Sprintf("swaplive-%s.%d-%d", c.app.Name, c.rel.N, port)
+		job := c.job(c.unit, c.cfg.Start, true)
+		job.Env["PORT"] = strconv.Itoa(port)
+
+		if startErr := c.e.Run.Start(c.ctx, job); startErr != nil {
+			return 0, 0, failf("it did not start: %v", startErr)
+		}
+
+		took, err = probe(c.ctx, port, c.cfg.Check, limit, func() bool { return c.e.Run.Active(c.ctx, c.unit) },
+			func() (bool, error) { return c.e.Run.Listens(c.ctx, c.unit, port) })
+		if err == nil {
+			return port, took, nil
+		}
+
+		wrote := c.lastWords()
+		if try == portTries || !c.takenByAnother(port) {
+			return 0, 0, c.explain(err, wrote)
+		}
+
+		c.sayf("port %d was taken by another program, trying another one", port)
+	}
+}
+
+// takenByAnother says, once the release is stopped, whether something else holds its port.
+func (c *change) takenByAnother(port int) bool {
+	if c.ctx.Err() != nil || c.e.Run.Stop(c.ctx, c.unit) != nil {
+		return false
+	}
+
+	listener, err := (&net.ListenConfig{}).Listen(c.ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return true
+	}
+
+	ignore.Err(listener.Close())
+
+	return false
 }
