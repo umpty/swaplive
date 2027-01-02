@@ -2,9 +2,12 @@ package server_test
 
 import (
 	"context"
-	"io"
+	"fmt"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,42 +56,45 @@ func TestTheControlSocketFileIsNeverRemovedByTheServer(t *testing.T) {
 	}
 }
 
-func TestAskingForACertificateAsksNobodyAQuestionAndTriesOnce(t *testing.T) { //nolint:paralleltest // it takes over the output of the whole process
-	dir := t.TempDir()
-	directory, rootFile, asked := authority(t, dir)
+// askingEnv makes the test program ask for one certificate and report, so that all it prints is its own.
+const askingEnv = "SWAPLIVE_TEST_ASK"
+
+func askAndReport(dir string) {
 	router := proxy.NewRouter()
 	router.Set("shop", []string{covered})
-
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	output := os.Stdout
-	os.Stdout = writer
-
-	printed := make(chan string, 1)
-
-	go func() {
-		data := ignore.Val(io.ReadAll(reader))
-		printed <- string(data)
-	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	started := time.Now()
-	failures := server.AskOnce(ctx, &server.Config{Root: dir, AcmeCA: directory, AcmeRoot: rootFile}, router, covered)
-	took := time.Since(started)
+	config := &server.Config{Root: dir, AcmeCA: os.Getenv("SWAPLIVE_TEST_CA"), AcmeRoot: filepath.Join(dir, "ca.pem")}
+	report := fmt.Sprintf("%d %t", server.AskOnce(ctx, config, router, covered), time.Since(started) < 20*time.Second)
 
-	os.Stdout = output
-	ignore.Err(writer.Close())
+	ignore.Err(os.WriteFile(filepath.Join(dir, "report"), []byte(report), 0o600)) //nolint:gosec // the directory comes from the test that started this process
+}
 
-	if text := <-printed; text != "" {
-		t.Errorf("asking for a certificate printed:\n%s", text)
+func TestAskingForACertificateAsksNobodyAQuestionAndTriesOnce(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	directory, _, asked := authority(t, dir)
+
+	var printed strings.Builder
+
+	child := exec.CommandContext(context.Background(), os.Args[0]) //nolint:gosec // the test program itself
+	child.Env = append(os.Environ(), askingEnv+"="+dir, "SWAPLIVE_TEST_CA="+directory)
+	child.Stdout = &printed
+
+	if err := child.Run(); err != nil {
+		t.Fatalf("the asking process: %v", err)
 	}
 
-	if asked.Load() == 0 || failures != 1 || took > 20*time.Second {
-		t.Errorf("asked %d times, %d failures noted, after %s", asked.Load(), failures, took.Round(time.Second))
+	if printed.String() != "" {
+		t.Errorf("asking for a certificate printed:\n%s", printed.String())
+	}
+
+	report := ignore.Val(os.ReadFile(filepath.Join(dir, "report"))) //nolint:gosec // a test that reads its own files
+	if asked.Load() == 0 || string(report) != "1 true" {
+		t.Errorf("asked %d times, failures and in time: %q", asked.Load(), report)
 	}
 }

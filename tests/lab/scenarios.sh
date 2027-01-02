@@ -457,6 +457,8 @@ s_handover() {
   check "the new process is the one that serves" test "$(systemctl show -p MainPID --value swaplive.service)" != "0"
   wait $dl
   check "the download that was running ended by itself, complete" test "$(stat -c %s "$WORK/dl.bin")" -eq 60000
+  only_one() { for _ in $(seq 1 45); do [ "$(pgrep -cf 'swaplive serve --root')" -eq 1 ] && return 0; sleep 1; done; pgrep -af 'swaplive serve'; return 1; }
+  check "the old process has left" only_one
   commit h2; push; check "a push works after the handover" test "$(say shop.test)" = h2
   # an update while a push is building waits for it
   sed -i 's/^build = .*/build = "sleep 20; go build -o app app.go"/' ship.toml; commit h3
