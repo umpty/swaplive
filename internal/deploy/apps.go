@@ -221,8 +221,14 @@ func (e *Engine) RemoveApp(ctx context.Context, name, again string, rep Reporter
 
 	e.removeRepo(name)
 
+	keysErr := e.Store.DropKeys(name)
+
 	if err := e.Run.DropUser(ctx, app.User); err != nil {
 		rep.Say("the user " + app.User + " could not be removed: " + err.Error())
+	}
+
+	if keysErr != nil {
+		return failf("%s is removed, but the keys that belong to it are still there (%v): take the lines with --app %s out of authorized_keys", name, keysErr, name)
 	}
 
 	rep.Say("removed " + name)

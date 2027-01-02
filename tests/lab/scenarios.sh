@@ -475,6 +475,7 @@ s_keysapp() {
   ssh-keygen -q -t ed25519 -N "" -f /root/k2 < /dev/null > /dev/null
   $SL keys add --key /root/k2.pub --app shop; check "keys add for one app" test $? -eq 0
   $SL keys add --key /root/k2.pub 2> /dev/null; check "keys add without --app or --all is refused" test $? -ne 0
+  check "the same key with other rights is said to change nothing" contains "$($SL keys add --key /root/k2.pub --all 2>&1)" "nothing was changed"
   local k2="ssh -i /root/k2 -o IdentitiesOnly=yes -o BatchMode=yes ship@localhost"
   check "a key of shop runs releases for shop" contains "$($k2 releases shop 2>&1)" "*"
   check "it cannot touch another app" contains "$($k2 releases other 2>&1)" "belongs to the application shop only"
@@ -483,6 +484,12 @@ s_keysapp() {
   commit k1
   check "it cannot push to another app" contains "$(GIT_SSH_COMMAND='ssh -i /root/k2 -o IdentitiesOnly=yes' git push ship@localhost:other main 2>&1)" "belongs to the application shop only"
   GIT_SSH_COMMAND='ssh -i /root/k2 -o IdentitiesOnly=yes' git push ship@localhost:shop main > /dev/null 2>&1; check "it can push to its own" test "$(say shop.test)" = k1
+  $SL apps add gone gone.test > /dev/null
+  ssh-keygen -q -t ed25519 -N "" -f /root/k3 < /dev/null > /dev/null
+  $SL keys add --key /root/k3.pub --app gone > /dev/null
+  $SL apps remove gone gone > /dev/null; $SL apps add gone gone.test > /dev/null
+  check "the key of a removed app does not open a new one of the same name" contains "$(ssh -i /root/k3 -o IdentitiesOnly=yes -o BatchMode=yes ship@localhost releases gone 2>&1)" "Permission denied"
+  check "the other keys still work" contains "$($k2 releases shop 2>&1)" "*"
 }
 
 s_domain() {

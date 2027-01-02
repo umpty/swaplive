@@ -173,5 +173,36 @@ func AddKeysTo(root string, lines []string, app string) error {
 
 	options := &Options{Config: config, Keys: lines, KeyApp: app}
 
+	if err := sameRights(options); err != nil {
+		return err
+	}
+
 	return addKeys(options, account{ignore.Val(strconv.Atoi(found.Uid)), ignore.Val(strconv.Atoi(found.Gid))})
+}
+
+// sameRights refuses a key that is there already with other rights: adding it again would change nothing.
+func sameRights(options *Options) error {
+	present, err := readKeys(filepath.Join(options.Root, "ship", ".ssh", "authorized_keys"))
+	if err != nil {
+		return err
+	}
+
+	for _, raw := range options.Keys {
+		key, err := ParseKey(raw)
+		if err != nil {
+			return err
+		}
+
+		for _, line := range present {
+			if !strings.Contains(line, " "+key.Blob+" ") {
+				continue
+			}
+
+			if !strings.HasPrefix(line, strings.SplitAfter(KeyLine(options, key), `",`)[0]) {
+				return refuse("the key %s is there already with other rights, so nothing was changed. Take its line out of authorized_keys first", key.Comment)
+			}
+		}
+	}
+
+	return nil
 }
