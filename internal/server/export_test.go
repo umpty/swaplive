@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"net/http"
+	"path/filepath"
+	"time"
 
 	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/proxy"
@@ -32,4 +34,19 @@ func TLSFor(config *Config, router *proxy.Router, store *state.Store) *tls.Confi
 
 func RecordEventFor(book *certstate.Book, event string, data map[string]any) {
 	recordEvent(book, func(string, ...any) {}, event, data)
+}
+
+func AskOnce(ctx context.Context, config *Config, router *proxy.Router, name string) int {
+	book := certstate.Open(filepath.Join(config.Root, CertState), time.Now)
+
+	magic, _, err := newMagic(config, router, book, func(string, ...any) {})
+	if err != nil {
+		return -1
+	}
+
+	ask(ctx, magic, book, func(string, ...any) {}, name)
+
+	entry, _ := book.Entry(name)
+
+	return entry.Failures
 }

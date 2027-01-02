@@ -25,6 +25,7 @@ const (
 	shopSite = "shop.test"
 	nobody   = "nobody-here-1234"
 	subAdd   = "add"
+	noop     = "/bin/true"
 	otherApp = "other"
 )
 
@@ -53,7 +54,7 @@ func TestServeProxiesAndTakesCommands(t *testing.T) { //nolint:cyclop // a test 
 	t.Cleanup(func() { ignore.Err(os.RemoveAll(dir)) })
 
 	socket := filepath.Join(dir, "c.sock")
-	config := server.Config{Root: filepath.Join(dir, "root"), Bin: "/bin/true", Socket: socket, ShipUser: nobody}
+	config := server.Config{Root: filepath.Join(dir, "root"), Bin: noop, Socket: socket, ShipUser: nobody}
 
 	httpListener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {

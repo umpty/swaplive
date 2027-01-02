@@ -132,7 +132,7 @@ func serveSecured(t *testing.T, prepare func(root, directory string)) (*secured,
 		t.Fatal(err)
 	}
 
-	config := server.Config{Root: root, Bin: "/bin/true", Socket: socket, ShipUser: nobody, HTTPS: secure.Addr().String(), AcmeCA: directory, AcmeRoot: rootFile}
+	config := server.Config{Root: root, Bin: noop, Socket: socket, ShipUser: nobody, HTTPS: secure.Addr().String(), AcmeCA: directory, AcmeRoot: rootFile}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 
