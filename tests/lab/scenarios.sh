@@ -401,7 +401,7 @@ s_crash() {
   unit=$(units_of shop | head -1); n=${unit#swaplive-shop.}; n=${n%-*}
   mode=/var/lib/swaplive/apps/shop/releases/$n/src/mode.txt
   # systemd waits longer after every crash, so the server also looks while nothing runs.
-  for i in 1 2 3 4; do
+  for i in 1 2 3 4 5 6 7; do
     systemctl kill --signal=KILL "$unit"; sleep 1
     check "crash $i: the site answers again" shop_answers c1 90
     sleep 7

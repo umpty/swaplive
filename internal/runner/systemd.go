@@ -140,7 +140,7 @@ func (s Systemd) Build(ctx context.Context, job Job, out io.Writer) error { //no
 
 // Start starts a unit and returns when systemd has started it.
 func (s Systemd) Start(ctx context.Context, job Job) error { //nolint:gocritic // a record that is read and not changed, a copy is clearer than a pointer
-	props := append(properties(job), "Restart=always", "RestartSec=2", "RestartSteps=6", "RestartMaxDelaySec=60", "StartLimitIntervalSec=0", "TimeoutStopSec=20", "SyslogIdentifier="+job.Unit)
+	props := append(properties(job), "Restart=always", "RestartSec=2", "RestartSteps=6", "RestartMaxDelaySec=10", "StartLimitIntervalSec=0", "TimeoutStopSec=20", "SyslogIdentifier="+job.Unit)
 	args := append(runArgs(job.Unit, props), s.command(job)...)
 
 	return output(ctx, s.tool("systemd-run"), args...)
