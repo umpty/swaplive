@@ -188,7 +188,7 @@ func handOver(ctx context.Context, out io.Writer) error {
 		if !told && time.Since(started) > quickHandover {
 			told = true
 
-			text.Println(out, "waiting for the new program to take over; a push or another change that is running is finished first")
+			text.Println(out, "waiting: the new program has not taken over yet, a push or another change that is running is finished first")
 		}
 
 		if takenOver(before, property(ctx, "MainPID")) {
