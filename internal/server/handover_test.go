@@ -3,12 +3,15 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -100,9 +103,10 @@ func TestTheNewProcessTakesOverTheOpenSocketsAndTheOldOneLeaves(t *testing.T) { 
 	}
 
 	done := make(chan error, 1)
+	said := &notes{}
 
 	go func() {
-		done <- server.Serve(context.Background(), &config, server.Listeners{HTTP: httpListener, Control: controlListener}, runnertest.New(), func(string, ...any) {})
+		done <- server.Serve(context.Background(), &config, server.Listeners{HTTP: httpListener, Control: controlListener}, runnertest.New(), said.addf)
 	}()
 
 	waitAnswer(t, httpListener.Addr().String())
@@ -114,7 +118,8 @@ func TestTheNewProcessTakesOverTheOpenSocketsAndTheOldOneLeaves(t *testing.T) { 
 			t.Fatalf("the old process ended with %v", err)
 		}
 	case <-time.After(40 * time.Second):
-		t.Fatal("the old process did not leave")
+		stacks := make([]byte, 1<<16)
+		t.Fatalf("the old process did not leave; it said: %s\n%s", said.all(), stacks[:runtime.Stack(stacks, true)])
 	}
 
 	request := ignore.Val(http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+httpListener.Addr().String()+"/", http.NoBody))
@@ -137,4 +142,24 @@ func TestTheNewProcessTakesOverTheOpenSocketsAndTheOldOneLeaves(t *testing.T) { 
 	if code, callErr := control.Call(socket, control.Request{Cmd: control.CmdApps, Sub: "list"}, nil, &stdout, io.Discard); callErr != nil || code != 0 {
 		t.Errorf("the control socket of the new process: %d %v", code, callErr)
 	}
+}
+
+// notes keeps what a server says, so that a test that fails can show it.
+type notes struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (n *notes) addf(format string, args ...any) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.lines = append(n.lines, time.Now().Format("15:04:05.000")+" "+fmt.Sprintf(format, args...))
+}
+
+func (n *notes) all() string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return strings.Join(n.lines, "; ")
 }

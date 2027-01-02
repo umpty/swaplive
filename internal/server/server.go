@@ -73,6 +73,10 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 
 	defer signal.Stop(update)
 
+	// The socket file is never ours to remove: it belongs to systemd, to the process that takes over or to the next
+	// start. This is set before anything runs that could close the listener.
+	keepFile(listeners.Control)
+
 	store := state.Open(config.Root, os.Lchown)
 	router := proxy.NewRouter()
 	engine := deploy.New(store, run, router, config.Bin)
@@ -301,5 +305,11 @@ func untilTheEnd(ctx context.Context, errs <-chan error, update <-chan os.Signal
 
 			return nil
 		}
+	}
+}
+
+func keepFile(listener net.Listener) {
+	if unix, ok := listener.(*net.UnixListener); ok {
+		unix.SetUnlinkOnClose(false)
 	}
 }

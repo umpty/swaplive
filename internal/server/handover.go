@@ -65,10 +65,6 @@ func (l *Listeners) named() (names []string, files []*os.File, err error) {
 			continue
 		}
 
-		if unix, isUnix := item.listener.(*net.UnixListener); isUnix {
-			unix.SetUnlinkOnClose(false)
-		}
-
 		source, ok := item.listener.(fileListener)
 		if !ok {
 			return nil, nil, fmt.Errorf("%w: %s cannot be passed on", ErrHandover, item.name)

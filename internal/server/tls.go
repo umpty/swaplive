@@ -74,12 +74,16 @@ func newMagic(config *Config, router *proxy.Router, book *certstate.Book, logf f
 
 	var magic *certmagic.Config
 
-	cache := certmagic.NewCache(certmagic.CacheOptions{GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return magic, nil }})
+	cache := certmagic.NewCache(certmagic.CacheOptions{Logger: zap.NewNop(), GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return magic, nil }})
 	magic = certmagic.New(cache, certmagic.Config{
 		Storage: &certmagic.FileStorage{Path: filepath.Join(config.Root, "certs")},
 		Logger:  zap.NewNop(),
-		OnEvent: func(_ context.Context, event string, data map[string]any) error {
+		OnEvent: func(ctx context.Context, event string, data map[string]any) error {
 			recordEvent(book, logf, event, data)
+
+			if stop, ok := ctx.Value(oneTry{}).(context.CancelFunc); ok && event == "cert_failed" {
+				stop()
+			}
 
 			return nil
 		},
@@ -226,8 +230,18 @@ func ask(ctx context.Context, magic *certmagic.Config, book *certstate.Book, log
 	attempt, cancel := context.WithTimeout(ctx, certWait)
 	defer cancel()
 
-	if err := magic.ObtainCertSync(attempt, name); err != nil && ctx.Err() == nil {
+	// Not the library's own foreground mode: that one asks for an e-mail address on the terminal. In the background it
+	// retries by itself, so the first failure ends the attempt, and the book says when the next one is.
+	err := magic.ObtainCertAsync(context.WithValue(attempt, oneTry{}, cancel), name)
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+
+	if unnoted, _ := book.Allowed(name); unnoted {
 		logf("certificate for %s failed: %v", name, err)
 		ignore.Err(book.Failed(name, err.Error()))
 	}
 }
+
+// oneTry marks the context of an attempt that ends at its first failure.
+type oneTry struct{}

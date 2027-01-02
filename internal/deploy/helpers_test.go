@@ -95,7 +95,7 @@ func (w *world) push(archive []byte, rev string) (*recorder, error) {
 	rep := &recorder{confirm: true}
 	err := w.engine.Deploy(context.Background(), "shop", deploy.Request{Rev: rev, Subject: "subject of " + rev, Tar: bytes.NewReader(archive), Hint: "swaplive", Confirm: true}, rep)
 	if err != nil {
-		return rep, fmt.Errorf("deploy: %w", err)
+		return rep, fmt.Errorf("deploy: %w\n%s", err, rep.text())
 	}
 
 	return rep, nil
