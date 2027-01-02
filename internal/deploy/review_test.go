@@ -12,6 +12,8 @@ import (
 	"github.com/umpty/swaplive/internal/certstate"
 	"github.com/umpty/swaplive/internal/deploy"
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/proxy"
+	"github.com/umpty/swaplive/internal/runner"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
 )
 
@@ -415,5 +417,27 @@ func TestTheBuildSeesOnlyTheSettingsThatAreMarkedForIt(t *testing.T) {
 
 	if _, err := w.push(runnertest.Commit("v3", good, `build = "test -z \"$NPM_TOKEN\""`), "cdefghi"); err != nil {
 		t.Errorf("a build that marked nothing saw a setting: %v", err)
+	}
+}
+
+func TestAfterAnUpdateTheNewProcessLeavesDrainingReleasesToTheOldOne(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	if _, err := w.push(runnertest.Commit("v1", good), "abcdefg"); err != nil {
+		t.Fatal(err)
+	}
+
+	draining := runner.Job{Unit: "swaplive-shop.0-1", Dir: t.TempDir(), Command: "sleep 30"}
+	if err := w.run.Start(context.Background(), draining); err != nil {
+		t.Fatal(err)
+	}
+
+	heir := deploy.New(w.store, w.run, proxy.NewRouter(), "/bin/true")
+	heir.Heir = true
+	heir.Reconcile(context.Background())
+
+	if !w.run.Active(context.Background(), draining.Unit) {
+		t.Error("the new process stopped a release that the old one was still finishing")
 	}
 }

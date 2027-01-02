@@ -456,6 +456,17 @@ s_handover() {
   wait $dl
   check "the download that was running ended by itself, complete" test "$(stat -c %s "$WORK/dl.bin")" -eq 60000
   commit h2; push; check "a push works after the handover" test "$(say shop.test)" = h2
+  # an update while a push is building waits for it
+  sed -i 's/^build = .*/build = "sleep 20; go build -o app app.go"/' ship.toml; commit h3
+  git push live main > "$WORK/slow-push.out" 2>&1 &
+  local pushing=$!; sleep 8
+  cp /root/swaplive /root/swaplive4; printf 'z' >> /root/swaplive4
+  /root/swaplive4 install --key /root/.ssh/id_ed25519.pub > "$WORK/during.out" 2>&1; check "update while a push builds" test $? -eq 0
+  wait $pushing; check "the push that was running succeeded" test $? -eq 0
+  check "it says that it waited" contains "$(cat "$WORK/during.out")" "waiting:"
+  sleep 12
+  check "the site serves what was pushed, through the new process" test "$(say shop.test)" = h3
+  sed -i 's/^build = .*/build = "go build -o app app.go"/' ship.toml; commit h4; push; check "and the next push works" test "$(say shop.test)" = h4
 }
 
 s_keysapp() {

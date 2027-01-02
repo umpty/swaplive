@@ -67,11 +67,17 @@ func RunWith(ctx context.Context, config *Config, run runner.Runner, logf func(s
 }
 
 // Serve runs the server on listeners with a runner.
-func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.Runner, logf func(string, ...any)) error { //nolint:cyclop // it starts the parts and waits for the first reason to stop
+func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.Runner, logf func(string, ...any)) error {
+	update := make(chan os.Signal, 1)
+	signal.Notify(update, syscall.SIGUSR2)
+
+	defer signal.Stop(update)
+
 	store := state.Open(config.Root, os.Lchown)
 	router := proxy.NewRouter()
 	engine := deploy.New(store, run, router, config.Bin)
 	engine.Logf = logf
+	engine.Heir = listeners.ready != nil
 	engine.Ship = deploy.Ship{UID: -1, GID: -1, Socket: config.Socket}
 
 	if account, err := user.Lookup(config.ShipUser); err == nil {
@@ -122,30 +128,24 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 		}
 	})
 
+	watching, stopWatching := context.WithCancel(ctx)
+	defer stopWatching()
+
 	go engine.Reconcile(ctx)
 	announce(listeners.ready) //nolint:contextcheck // the context of the request is kept in the change
 
-	usr2 := make(chan os.Signal, 1)
-	signal.Notify(usr2, syscall.SIGUSR2)
+	go engine.Watch(watching, watchEvery)
 
-	defer signal.Stop(usr2)
-
-	go engine.Watch(ctx, watchEvery)
-
-	var result error
-
-	select {
-	case <-ctx.Done():
-	case result = <-errs:
-	case <-usr2:
-		if err := startSuccessor(config, &listeners); err != nil { //nolint:contextcheck // the context of the request is kept in the change
-			logf("handover failed, this process goes on: %v", err)
-
-			return nil
+	result := untilTheEnd(ctx, errs, update, func() error {
+		if err := handOver(ctx, config, engine, &listeners); err != nil {
+			return err
 		}
 
+		stopWatching()
 		controlServer.StopAccepting()
-	}
+
+		return nil
+	}, logf)
 
 	stop(servers, engine, drain(config)) //nolint:contextcheck // the context of the request is kept in the change
 	wg.Wait()
@@ -278,4 +278,24 @@ func drain(config *Config) time.Duration {
 
 func newServer(handler http.Handler, secure *tls.Config) *http.Server {
 	return &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: idleTimeout, MaxHeaderBytes: maxHeader, TLSConfig: secure}
+}
+
+// untilTheEnd waits for the first reason to stop: the end of ctx, a server that fails, or a new process that took over.
+func untilTheEnd(ctx context.Context, errs <-chan error, update <-chan os.Signal, handOver func() error, logf func(string, ...any)) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case err := <-errs:
+			return err
+		case <-update:
+			if err := handOver(); err != nil {
+				logf("handover failed, this process goes on: %v", err)
+
+				continue
+			}
+
+			return nil
+		}
+	}
 }

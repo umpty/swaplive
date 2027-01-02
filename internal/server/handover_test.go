@@ -62,7 +62,7 @@ func TestTheOldProcessGetsAsMuchTimeAsTheUserSays(t *testing.T) {
 // childServes is the new process of a handover: the test binary started as "serve --root DIR".
 func childServes(root string) {
 	config := ignore.Val(server.LoadConfig(root))
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 
 	defer cancel()
 
@@ -78,7 +78,7 @@ func TestTheNewProcessTakesOverTheOpenSocketsAndTheOldOneLeaves(t *testing.T) { 
 	t.Cleanup(func() { ignore.Err(os.RemoveAll(dir)) })
 
 	socket := dir + "/c.sock"
-	config := server.Config{Root: dir + "/root", Bin: os.Args[0], Socket: socket, ShipUser: "nobody-here-1234"}
+	config := server.Config{Root: dir + "/root", Bin: os.Args[0], Socket: socket, ShipUser: nobody}
 
 	if mkErr := os.MkdirAll(config.Root, 0o750); mkErr != nil {
 		t.Fatal(mkErr)
@@ -105,7 +105,7 @@ func TestTheNewProcessTakesOverTheOpenSocketsAndTheOldOneLeaves(t *testing.T) { 
 		done <- server.Serve(context.Background(), &config, server.Listeners{HTTP: httpListener, Control: controlListener}, runnertest.New(), func(string, ...any) {})
 	}()
 
-	time.Sleep(500 * time.Millisecond)
+	waitAnswer(t, httpListener.Addr().String())
 	ignore.Err(syscall.Kill(os.Getpid(), syscall.SIGUSR2))
 
 	select {

@@ -3,12 +3,14 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +18,14 @@ import (
 	"github.com/umpty/swaplive/internal/ignore"
 	"github.com/umpty/swaplive/internal/runner/runnertest"
 	"github.com/umpty/swaplive/internal/server"
+)
+
+const (
+	appShop  = "shop"
+	shopSite = "shop.test"
+	nobody   = "nobody-here-1234"
+	subAdd   = "add"
+	otherApp = "other"
 )
 
 func TestMain(m *testing.M) {
@@ -43,7 +53,7 @@ func TestServeProxiesAndTakesCommands(t *testing.T) { //nolint:cyclop // a test 
 	t.Cleanup(func() { ignore.Err(os.RemoveAll(dir)) })
 
 	socket := filepath.Join(dir, "c.sock")
-	config := server.Config{Root: filepath.Join(dir, "root"), Bin: "/bin/true", Socket: socket, ShipUser: "nobody-here-1234"}
+	config := server.Config{Root: filepath.Join(dir, "root"), Bin: "/bin/true", Socket: socket, ShipUser: nobody}
 
 	httpListener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -79,16 +89,16 @@ func TestServeProxiesAndTakesCommands(t *testing.T) { //nolint:cyclop // a test 
 		return code, stderr.String()
 	}
 
-	if code, out := call(control.Request{Cmd: control.CmdApps, Sub: "add", App: "shop", Domains: []string{"shop.test"}}, nil); code != 0 {
+	if code, out := call(control.Request{Cmd: control.CmdApps, Sub: subAdd, App: appShop, Domains: []string{shopSite}}, nil); code != 0 {
 		t.Fatalf("add: %s", out)
 	}
 
-	if code, out := call(control.Request{Cmd: control.CmdDeploy, App: "shop", Rev: "abcdefg"}, runnertest.Commit("served", "ok")); code != 0 {
+	if code, out := call(control.Request{Cmd: control.CmdDeploy, App: appShop, Rev: "abcdefg"}, runnertest.Commit("served", "ok")); code != 0 {
 		t.Fatalf("push: %s", out)
 	}
 
 	request := ignore.Val(http.NewRequestWithContext(ctx, http.MethodGet, "http://"+httpListener.Addr().String()+"/", http.NoBody))
-	request.Host = "shop.test"
+	request.Host = shopSite
 
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
@@ -169,4 +179,16 @@ func TestRunFailsClearlyWhenTheControlSocketCannotBeMade(t *testing.T) {
 	if _, err := os.Stat(file); err != nil {
 		t.Errorf("the file in the way was removed: %v", err)
 	}
+}
+
+// writeProgram writes a script that can be started at once: no fork may happen while it is open for writing.
+func writeProgram(path, script string) error {
+	syscall.ForkLock.Lock()
+	defer syscall.ForkLock.Unlock()
+
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil { //nolint:gosec // a script that has to be executable
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+
+	return nil
 }

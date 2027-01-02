@@ -64,7 +64,9 @@ func (e *Engine) recoverApp(ctx context.Context, name string) error {
 	}
 
 	e.clearInterrupted(&app)
-	e.stopStrays(ctx, app)
+	if !e.Heir {
+		e.stopStrays(ctx, app)
+	}
 
 	if app.Live.N == 0 {
 		return nil

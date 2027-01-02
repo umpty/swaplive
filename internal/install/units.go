@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -121,7 +122,7 @@ func start(ctx context.Context, options *Options, socketChanged bool) error { //
 	steps = append(steps, []string{"enable", socketName, serviceName})
 
 	if handover {
-		if err := handOver(ctx); err != nil {
+		if err := handOver(ctx, options.Out); err != nil {
 			return err
 		}
 	}
@@ -166,14 +167,22 @@ func canHandOver(ctx context.Context) bool {
 }
 
 // handOver asks the running server to start the new program on its sockets, and waits until it has done so.
-func handOver(ctx context.Context) error {
+func handOver(ctx context.Context, out io.Writer) error {
 	before := property(ctx, "MainPID")
 	if err := execute(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR2", serviceName); err != nil {
 		return err
 	}
 
-	deadline := time.Now().Add(handoverWait)
+	started, told := time.Now(), false
+	deadline := started.Add(handoverWait)
+
 	for time.Now().Before(deadline) {
+		if !told && time.Since(started) > quickHandover {
+			told = true
+
+			text.Println(out, "waiting: a push or another change is running, the update starts when it is done")
+		}
+
 		if now := property(ctx, "MainPID"); now != before && now != "0" {
 			return nil
 		}
@@ -185,6 +194,7 @@ func handOver(ctx context.Context) error {
 }
 
 const (
-	handoverWait = 60 * time.Second
-	pollEvery    = 300 * time.Millisecond
+	handoverWait  = 30 * time.Minute
+	quickHandover = 5 * time.Second
+	pollEvery     = 300 * time.Millisecond
 )

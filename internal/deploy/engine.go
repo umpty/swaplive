@@ -39,11 +39,14 @@ type Engine struct {
 	Self   string
 	Ship   Ship
 	Logf   func(format string, args ...any)
+	// Heir says that this process took over from another one that may still be finishing old releases.
+	Heir bool
 
-	mu     sync.Mutex
-	busy   map[string]job
-	drains sync.WaitGroup
-	retry  map[string]*backoff
+	mu      sync.Mutex
+	busy    map[string]job
+	drains  sync.WaitGroup
+	closing bool
+	retry   map[string]*backoff
 }
 
 // Reporter receives the lines a person sees and decides whether the switch may go on.
@@ -80,6 +83,10 @@ type change struct {
 func (e *Engine) begin(app, what string) (func(), error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
+	if e.closing {
+		return nil, failf("swaplive is being updated, try again in a moment")
+	}
 
 	if busy, ok := e.busy[app]; ok {
 		return nil, failf("%s is busy with %s since %s, try again when it is done", app, busy.what, humanAge(time.Since(busy.since)))
@@ -327,4 +334,39 @@ func (e *Engine) lockFile(app string) (func(), error) {
 		ignore.Err(syscall.Flock(int(file.Fd()), syscall.LOCK_UN))
 		ignore.Err(file.Close())
 	}, nil
+}
+
+const idlePoll = 100 * time.Millisecond
+
+// Quiesce refuses new changes and returns when the running ones are done.
+func (e *Engine) Quiesce(ctx context.Context) error {
+	e.mu.Lock()
+	e.closing = true
+	e.mu.Unlock()
+
+	for {
+		e.mu.Lock()
+		running := len(e.busy)
+		e.mu.Unlock()
+
+		if running == 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			e.Resume()
+
+			return fmt.Errorf("a change was still running: %w", ctx.Err())
+		case <-time.After(idlePoll):
+		}
+	}
+}
+
+// Resume takes changes again.
+func (e *Engine) Resume() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.closing = false
 }
