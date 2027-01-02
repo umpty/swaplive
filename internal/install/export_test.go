@@ -2,7 +2,11 @@ package install
 
 import (
 	"context"
+	"io"
 	"os"
+	"os/user"
+
+	"github.com/umpty/swaplive/internal/server"
 )
 
 func SocketUnitText(o *Options) string { return socketUnit(o) }
@@ -43,4 +47,27 @@ func CanHandOverNow() bool { return canHandOver(context.Background()) }
 
 func ActiveSocketNow() bool { return activeSocket(context.Background()) }
 
-func KeepData(from, to string) error { return keep(from, to) }
+func MoveData(from, to string) error { return keep(from, to) }
+
+func ShipUserFor(o *Options, lookup func(string) (*user.User, error)) error {
+	_, err := shipUser(context.Background(), o, lookup)
+
+	return err
+}
+
+func RemoveAllOfRoot(root string, config *server.Config, deleteData bool, out io.Writer) error {
+	names, err := appNames(root)
+	if err != nil {
+		return err
+	}
+
+	if err := keepData(root, names, deleteData, out); err != nil {
+		return err
+	}
+
+	removeFiles(root, config, names, out)
+
+	return nil
+}
+
+func CheckSocketFor(o *Options, old *server.Config) error { return checkSocket(o, old) }

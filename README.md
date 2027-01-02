@@ -129,7 +129,7 @@ The server process needs about 30 MB of memory, and the proxy adds under a milli
 
 ## What it does not do
 
-Databases, several servers, containers, a web page, building for other platforms, previews. The application and swaplive share one machine; requests to `127.0.0.1` between applications are not blocked. A push whose connection is cut is not switched: just before the switch the hook looks whether the person who pushed is still there. If the cut comes in the last moments it can still go live; `releases` tells the truth. `releases` and `status` say when a push that went live was not seen to its end by the person who made it, and the next push says it too. `swaplive uninstall --yes` removes swaplive completely (units, users, `/var/lib/swaplive`, the program) and keeps the data of the apps in `swaplive-kept-<time>` next to it unless `--delete-data` is given.
+Databases, several servers, containers, a web page, building for other platforms, previews. The application and swaplive share one machine; requests to `127.0.0.1` between applications are not blocked. A push whose connection is cut is not switched: just before the switch the hook looks whether the person who pushed is still there. If the cut comes in the last moments it can still go live; `releases` tells the truth. `releases` and `status` say when a push that went live was not seen to its end by the person who made it, and the next push says it too. `swaplive uninstall --yes` removes what swaplive placed (units, users, `/var/lib/swaplive`, the program) and keeps the data of the apps in `swaplive-kept-<time>` next to it unless `--delete-data` is given. A file, directory or user that swaplive did not make stays, and it says so.
 
 ## Development
 

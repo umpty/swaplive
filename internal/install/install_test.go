@@ -15,6 +15,11 @@ import (
 	"github.com/umpty/swaplive/internal/state"
 )
 
+const (
+	shipName = "ship"
+	shopName = "shop"
+)
+
 const key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dutJzQVa5 me@laptop"
 
 func TestParseKeyTakesPlainPublicKeysOnly(t *testing.T) {
@@ -85,7 +90,7 @@ func options(t *testing.T) install.Options {
 
 	dir := t.TempDir()
 	o := install.Options{UnitDir: filepath.Join(dir, "units"), Keys: []string{key}}
-	o.Root, o.Bin, o.Socket, o.ShipUser, o.HTTP, o.HTTPS = filepath.Join(dir, "root"), filepath.Join(dir, "bin"), "/run/swaplive/control.sock", "ship", ":80", ":443"
+	o.Root, o.Bin, o.Socket, o.ShipUser, o.HTTP, o.HTTPS = filepath.Join(dir, "root"), filepath.Join(dir, "bin"), "/run/swaplive/control.sock", shipName, ":80", ":443"
 	o.Out = os.Stderr
 
 	if err := os.Mkdir(o.UnitDir, 0o755); err != nil { //nolint:gosec // a test that makes its own files in its own directory
@@ -164,7 +169,7 @@ func TestKeysAreAddedOnceAndOnlyToOurOwnFile(t *testing.T) {
 		t.Fatalf("AddKeys again: %v", err)
 	}
 
-	path := filepath.Join(o.Root, "ship", ".ssh", "authorized_keys")
+	path := filepath.Join(o.Root, shipName, ".ssh", "authorized_keys")
 
 	data, err := os.ReadFile(path) //nolint:gosec // the path is built by swaplive from names it checked
 	if err != nil || strings.Count(string(data), "ssh-ed25519") != 1 {
@@ -198,7 +203,7 @@ func TestAuthorizedKeysThatAreNotOursStayAndNoKeyIsRefused(t *testing.T) {
 	t.Parallel()
 
 	o := options(t)
-	dir := filepath.Join(o.Root, "ship", ".ssh")
+	dir := filepath.Join(o.Root, shipName, ".ssh")
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -412,12 +417,12 @@ func TestAKeyOfOneApplicationNamesItInItsLine(t *testing.T) {
 		t.Errorf("a key for all names an app: %s", line)
 	}
 
-	o.KeyApp = "shop"
+	o.KeyApp = shopName
 	if line := install.KeyLine(&o, parsed); !strings.Contains(line, "shell --root "+o.Root+" --app shop\",restrict ssh-ed25519") {
 		t.Errorf("line = %s", line)
 	}
 
-	if err := install.AddKeysTo(t.TempDir(), []string{key}, "shop"); err == nil {
+	if err := install.AddKeysTo(t.TempDir(), []string{key}, shopName); err == nil {
 		t.Error("keys were added to a root that is not an installation")
 	}
 }
@@ -429,7 +434,7 @@ func TestRemovingSwaplivePlansWhatItRemovesAndKeeps(t *testing.T) {
 	ignore.Err(install.LayoutFor(&o))
 	ignore.Err(install.SaveConfigFor(&o))
 	store := state.Open(o.Root, nil)
-	ignore.Err(store.AddApp(&state.App{Name: "shop", User: "sl-shop", UID: -1, GID: -1}))
+	ignore.Err(store.AddApp(&state.App{Name: shopName, User: "sl-shop", UID: -1, GID: -1}))
 
 	plan := strings.Join(ignore.Val(install.UninstallPlan(o.Root, false)), "\n")
 	for _, want := range []string{"stop shop and remove its user sl-shop", "remove the user ship", "is kept in a directory"} {
@@ -459,15 +464,15 @@ func TestTheDataOfAnAppIsMovedAndNothingIsSaidOfAnAppWithoutData(t *testing.T) {
 
 	ignore.Err(os.WriteFile(filepath.Join(data, "customers.db"), []byte("rows"), 0o600))
 
-	if err := install.KeepData(data, filepath.Join(dir, "kept", "shop")); err != nil {
+	if err := install.MoveData(data, filepath.Join(dir, "kept", shopName)); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := ignore.Val(os.ReadFile(filepath.Join(dir, "kept", "shop", "customers.db"))); string(got) != "rows" { //nolint:gosec // a test that reads its own files
+	if got := ignore.Val(os.ReadFile(filepath.Join(dir, "kept", shopName, "customers.db"))); string(got) != "rows" { //nolint:gosec // a test that reads its own files
 		t.Errorf("kept = %q", got)
 	}
 
-	if err := install.KeepData(filepath.Join(dir, "none"), filepath.Join(dir, "kept", "other")); err != nil {
+	if err := install.MoveData(filepath.Join(dir, "none"), filepath.Join(dir, "kept", "other")); err != nil {
 		t.Errorf("an app without data: %v", err)
 	}
 

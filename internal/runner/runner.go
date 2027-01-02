@@ -26,6 +26,9 @@ type Job struct {
 	Timeout   time.Duration
 }
 
+// UserMark is written into every user that swaplive makes. A user without it is never used or removed.
+const UserMark = "placed by swaplive"
+
 // Runner is what swaplive needs from the system.
 type Runner interface {
 	Build(ctx context.Context, job Job, out io.Writer) error
