@@ -121,7 +121,7 @@ Only these words work over ssh; anything else is refused and no shell is started
 
 - Applications run as a user of their own (`sl-<app>`), with `NoNewPrivileges`, a private `/tmp`, a read only system and write access to their own directories only. One application cannot read the files or settings of another.
 - Secrets are never in the repository, in a unit, in the process list or in the output: values of settings are replaced by `***` in build output, in what a failed start wrote and in `logs`. Only the exact value is recognised, and only values of four or more characters.
-- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS, but only for a name that has a certificate. `swaplive apps` shows for each name whether the certificate is ok or failing, and why. After a failure the authority is not asked again for that name for 15 minutes, then 30, doubling up to a day; the pause survives a restart. `--acme-ca URL` and `--acme-root FILE` point it at another authority.
+- Certificates: give `swaplive install` `--https :443`. It gets them from Let's Encrypt for the domains of the apps, keeps them in `/var/lib/swaplive/certs` and redirects plain HTTP to HTTPS, but only for a name that has a certificate. A name gets its certificate as soon as it is added, without waiting for a visitor. `swaplive apps` shows for each name whether the certificate is ok or failing, and why. After a failure the authority is not asked again for that name for 15 minutes, then 30, doubling up to a day; the pause survives a restart. `--acme-ca URL` and `--acme-root FILE` point it at another authority.
 
 ## Resources
 

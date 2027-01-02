@@ -23,6 +23,8 @@ import (
 
 type handlers struct {
 	http http.Handler
+	// keep asks for the certificates that are missing, until ctx ends.
+	keep func(ctx context.Context)
 }
 
 // ErrNoCertificate is returned for a file that holds no certificate.
@@ -50,26 +52,18 @@ func withTLS(ctx context.Context, config *Config, router *proxy.Router, store *s
 		return handlers{http: router}, nil
 	}
 
-	if apps, err := store.Apps(); err == nil {
-		var names []string
-		for _, app := range apps { //nolint:gocritic // the records are small and only read
-			names = append(names, app.Domains...)
-		}
-
-		if err := magic.ManageAsync(ctx, names); err != nil {
-			logf("certificates: %v", err)
-		}
-	}
-
 	secure := magic.TLSConfig()
 	secure.NextProtos = append([]string{"h2", "http/1.1"}, secure.NextProtos...)
 	secure.MinVersion = tls.VersionTLS12
 
-	return handlers{http: issuer.HTTPChallengeHandler(redirect(config, router, func(host string) bool {
-		_, err := magic.CacheManagedCertificate(ctx, host)
+	return handlers{
+		http: issuer.HTTPChallengeHandler(redirect(config, router, func(host string) bool {
+			_, err := magic.CacheManagedCertificate(ctx, host)
 
-		return err == nil
-	}))}, secure
+			return err == nil
+		})),
+		keep: func(ctx context.Context) { keepCertificates(ctx, store, magic, book, logf) },
+	}, secure
 }
 
 func newMagic(config *Config, router *proxy.Router, book *certstate.Book, logf func(string, ...any)) (*certmagic.Config, *certmagic.ACMEIssuer, error) {
@@ -176,5 +170,64 @@ func decision(router *proxy.Router, book *certstate.Book) func(context.Context, 
 		}
 
 		return nil
+	}
+}
+
+const (
+	certEvery = 5 * time.Second
+	certWait  = 3 * time.Minute
+)
+
+// keepCertificates asks for every certificate that is missing: at the start, and for names that are added later.
+// Every try goes through the book, so that after a failure the authority is left alone for the pause.
+func keepCertificates(ctx context.Context, store *state.Store, magic *certmagic.Config, book *certstate.Book, logf func(string, ...any)) {
+	ticker := time.NewTicker(certEvery)
+	defer ticker.Stop()
+
+	for {
+		askMissing(ctx, store, magic, book, logf)
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func askMissing(ctx context.Context, store *state.Store, magic *certmagic.Config, book *certstate.Book, logf func(string, ...any)) {
+	// A damaged app is named elsewhere; the names of the others are still looked after.
+	apps := ignore.Val(store.Apps())
+
+	for i := range apps {
+		for _, name := range apps[i].Domains {
+			if ctx.Err() != nil {
+				return
+			}
+
+			ask(ctx, magic, book, logf, name)
+		}
+	}
+}
+
+func ask(ctx context.Context, magic *certmagic.Config, book *certstate.Book, logf func(string, ...any), name string) {
+	if _, err := magic.CacheManagedCertificate(ctx, name); err == nil {
+		if _, known := book.Entry(name); !known {
+			ignore.Err(book.Obtained(name))
+		}
+
+		return
+	}
+
+	if ok, _ := book.Allowed(name); !ok {
+		return
+	}
+
+	attempt, cancel := context.WithTimeout(ctx, certWait)
+	defer cancel()
+
+	if err := magic.ObtainCertSync(attempt, name); err != nil && ctx.Err() == nil {
+		logf("certificate for %s failed: %v", name, err)
+		ignore.Err(book.Failed(name, err.Error()))
 	}
 }
