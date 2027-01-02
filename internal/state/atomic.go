@@ -82,9 +82,9 @@ func syncDir(dir string) error {
 }
 
 func (s *Store) write(path string, data []byte, mode os.FileMode, emergency bool) error { //nolint:revive // it names the one question the caller answers
-	err := writeAtomic(path, data, mode)
+	err := s.put(path, data, mode)
 	if err != nil && emergency && IsFull(err) && s.freeReserve() {
-		err = writeAtomic(path, data, mode)
+		err = s.put(path, data, mode)
 	}
 
 	return err

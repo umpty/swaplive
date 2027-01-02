@@ -240,7 +240,7 @@ func (c *change) explain(err error) error {
 	return err
 }
 
-func (c *change) switchTo(port int, emergency bool) error {
+func (c *change) switchTo(port int, emergency bool) error { //nolint:revive // it names the one difference of going back
 	fresh, err := c.e.Store.App(c.app.Name)
 	if err != nil {
 		return fmt.Errorf("record the switch: %w", err)
@@ -274,7 +274,11 @@ func (c *change) switchTo(port int, emergency bool) error {
 
 	c.sayf("switched. %d requests failed so far. %s", failed, c.advice(previous.N))
 	c.retire(old, previous)
-	c.prune()
+
+	// Only a new release makes room: going back deletes nothing, whatever the older release said about how many to keep.
+	if !emergency {
+		c.prune()
+	}
 
 	return nil
 }

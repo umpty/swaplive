@@ -188,3 +188,30 @@ func TestTheReserveCanBeFreedAndSetAsideAgain(t *testing.T) {
 		t.Errorf("reserve: %v %v", info, err)
 	}
 }
+
+func TestOnAFullDiskOnlyAnEmergencyWriteMayUseTheReserve(t *testing.T) {
+	t.Parallel()
+
+	store := newStore(t)
+	ignore.Err(store.EnsureReserve())
+	store.FillDisk()
+
+	app := ignore.Val(store.App(shopName))
+	reserve := filepath.Join(store.Root(), "reserve")
+
+	if err := store.SaveApp(&app, false); !state.IsFull(err) {
+		t.Errorf("an ordinary write on a full disk: %v", err)
+	}
+
+	if _, err := os.Stat(reserve); err != nil {
+		t.Error("an ordinary write used the reserve")
+	}
+
+	if err := store.SaveApp(&app, true); err != nil {
+		t.Errorf("the emergency write did not get room: %v", err)
+	}
+
+	if _, err := os.Stat(reserve); err == nil {
+		t.Error("the reserve was not freed")
+	}
+}

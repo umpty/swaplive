@@ -85,6 +85,7 @@ type App struct {
 type Store struct {
 	root  string
 	chown ChownFunc
+	put   func(path string, data []byte, mode os.FileMode) error
 }
 
 // Open returns the store below root. A nil chown leaves every owner alone.
@@ -93,7 +94,7 @@ func Open(root string, chown ChownFunc) *Store {
 		chown = func(string, int, int) error { return nil }
 	}
 
-	return &Store{root: root, chown: chown}
+	return &Store{root: root, chown: chown, put: writeAtomic}
 }
 
 // Root is the directory the store lives in.
