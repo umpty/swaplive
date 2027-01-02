@@ -119,3 +119,27 @@ func TestASocketThatIsThereAlreadyIsOnlyUsedWhenItIsOurs(t *testing.T) {
 		t.Errorf("a path that is free was refused: %v", err)
 	}
 }
+
+func TestASocketThatOurOwnUnitNamesIsOursAlsoWithoutAConfiguration(t *testing.T) {
+	t.Parallel()
+
+	o := options(t)
+	o.Socket = place(t, filepath.Join(t.TempDir(), "control.sock"))
+	unit := filepath.Join(o.UnitDir, "swaplive.socket")
+
+	if err := os.WriteFile(unit, []byte(install.SocketUnitText(&o)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := install.CheckSocketFor(&o, nil); err != nil {
+		t.Errorf("the socket that our unit names was refused: %v", err)
+	}
+
+	if err := os.WriteFile(unit, []byte("[Socket]\nListenStream="+o.Socket+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := install.CheckSocketFor(&o, nil); !errors.Is(err, install.ErrInstall) {
+		t.Errorf("a unit of somebody else made the socket ours: %v", err)
+	}
+}
