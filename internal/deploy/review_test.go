@@ -70,7 +70,7 @@ func TestBackBringsTheSettingsBackToo(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, body := w.get("shop.test", "/env?name=API_KEY"); body != good1 {
+	if _, body := w.get(shopHost, "/env?name=API_KEY"); body != good1 {
 		t.Errorf("a push after back brought a setting back: %q", body)
 	}
 }
@@ -246,7 +246,7 @@ func TestUnsettingASettingTakesItAway(t *testing.T) {
 	ignore.Err(w.engine.Change(ctx, "shop", "GONE", &value, "swaplive", &recorder{}))
 	ignore.Err(w.engine.Change(ctx, "shop", "GONE", nil, "swaplive", &recorder{}))
 
-	if _, body := w.get("shop.test", "/env?name=GONE"); body != "" {
+	if _, body := w.get(shopHost, "/env?name=GONE"); body != "" {
 		t.Errorf("an unset setting is still there: %q", body)
 	}
 }
@@ -265,7 +265,7 @@ func TestAReleaseThatDoesNotComeBackIsTriedWithGrowingPausesAndAnswers503(t *tes
 
 	w.engine.Revive(context.Background())
 
-	if code, _ := w.get("shop.test", "/"); code != http.StatusServiceUnavailable {
+	if code, _ := w.get(shopHost, "/"); code != http.StatusServiceUnavailable {
 		t.Errorf("a release that is down answers %d, not 503", code)
 	}
 
@@ -278,9 +278,10 @@ func TestAReleaseThatDoesNotComeBackIsTriedWithGrowingPausesAndAnswers503(t *tes
 
 	ignore.Err(os.WriteFile(filepath.Join(w.store.SrcDir("shop", app.Live.N), "mode.txt"), []byte("ok\n"), 0o600))
 
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	w.engine.Watch(ctx, 20*time.Millisecond)
+	w.serves("v1")
 }
 
 func TestTwoProcessesDoNotChangeOneAppAtOnce(t *testing.T) {
@@ -330,14 +331,14 @@ func TestTheListShowsWhyACertificateFails(t *testing.T) {
 
 	w := newWorld(t)
 	book := certstate.Open(filepath.Join(w.store.Root(), "certstate.json"), time.Now)
-	ignore.Err(book.Failed("shop.test", "the name does not lead here\nyet"))
+	ignore.Err(book.Failed(shopHost, "the name does not lead here\nyet"))
 
 	list := ignore.Val(w.engine.ListApps())
 	if !strings.Contains(list, "shop.test: certificate failing (1 tries)") || !strings.Contains(list, "the name does not lead here") {
 		t.Errorf("list:\n%s", list)
 	}
 
-	ignore.Err(book.Obtained("shop.test"))
+	ignore.Err(book.Obtained(shopHost))
 
 	if list := ignore.Val(w.engine.ListApps()); !strings.Contains(list, "certificate ok") {
 		t.Errorf("list after success:\n%s", list)
@@ -370,7 +371,7 @@ func TestTheDomainsOfAnAppCanBeChanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := w.engine.SetDomains("shop", []string{"shop.test", "www.shop.test"}, &recorder{}); err != nil {
+	if err := w.engine.SetDomains("shop", []string{shopHost, "www.shop.test"}, &recorder{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -386,7 +387,7 @@ func TestTheDomainsOfAnAppCanBeChanged(t *testing.T) {
 		t.Error("a bad name was taken")
 	}
 
-	if code, _ := w.get("shop.test", "/"); code != http.StatusOK {
+	if code, _ := w.get(shopHost, "/"); code != http.StatusOK {
 		t.Error("a refused change took the old name away")
 	}
 }
@@ -428,13 +429,13 @@ func TestAfterAnUpdateTheNewProcessLeavesDrainingReleasesToTheOldOne(t *testing.
 		t.Fatal(err)
 	}
 
-	draining := runner.Job{Unit: "swaplive-shop.0-1", Dir: t.TempDir(), Command: "sleep 30"}
+	draining := runner.Job{Unit: "swaplive-shop.0-1", Dir: t.TempDir(), Command: sleeper}
 	if err := w.run.Start(context.Background(), draining); err != nil {
 		t.Fatal(err)
 	}
 
 	heir := deploy.New(w.store, w.run, proxy.NewRouter(), "/bin/true")
-	heir.Heir = true
+	heir.Heir = func() bool { return true }
 	heir.Reconcile(context.Background())
 
 	if !w.run.Active(context.Background(), draining.Unit) {

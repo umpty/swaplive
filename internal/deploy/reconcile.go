@@ -3,10 +3,12 @@ package deploy
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"time"
 
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/runner"
 	"github.com/umpty/swaplive/internal/ship"
 	"github.com/umpty/swaplive/internal/state"
 )
@@ -64,21 +66,83 @@ func (e *Engine) recoverApp(ctx context.Context, name string) error {
 	}
 
 	e.clearInterrupted(&app)
-	if !e.Heir {
+	if e.Heir == nil || !e.Heir() {
 		e.stopStrays(ctx, app)
 	}
 
-	if app.Live.N == 0 {
-		return nil
+	lost, err := e.route(ctx, name)
+	if err != nil || !lost {
+		return err
 	}
 
-	if e.Run.Active(ctx, app.Live.Unit) {
-		e.Router.Switch(name, app.Live.Port)
-
-		return nil
+	// The system may still know the unit. It is ended first, so that an application never runs twice.
+	if err := e.Run.Stop(ctx, app.Live.Unit); err != nil {
+		return fmt.Errorf("stop %s: %w", app.Live.Unit, err)
 	}
 
 	return e.restart(ctx, app)
+}
+
+// route sends requests to the live release while it serves, and away from it while it does not run. A unit that
+// the system is about to start again is left to the system. It reports a release that nothing will start again.
+// When the system can not say what a unit does, nothing changes.
+func (e *Engine) route(ctx context.Context, name string) (lost bool, err error) {
+	e.routing.Lock()
+	defer e.routing.Unlock()
+
+	app, err := e.Store.App(name)
+	if err != nil {
+		return false, fmt.Errorf("%w", err)
+	}
+
+	if app.Live.N == 0 {
+		return false, nil
+	}
+
+	unit, port := app.Live.Unit, app.Live.Port
+
+	condition, err := e.Run.State(ctx, unit)
+	if err != nil {
+		return false, fmt.Errorf("ask about %s: %w", unit, err)
+	}
+
+	if condition != runner.Up {
+		e.Router.Switch(name, 0)
+
+		return condition == runner.Gone || e.taken(ctx, unit, port), nil
+	}
+
+	if e.Router.Port(name) == port {
+		return false, nil
+	}
+
+	own, err := e.Run.Listens(ctx, unit, port)
+	if err != nil {
+		return false, fmt.Errorf("ask who listens for %s: %w", unit, err)
+	}
+
+	if own {
+		e.Router.Switch(name, port)
+		e.Logf("%s: release %d answers", name, app.Live.N)
+	}
+
+	return false, nil
+}
+
+const dialLimit = time.Second
+
+// taken reports whether another program answers on the port of a unit that does not run.
+func (e *Engine) taken(ctx context.Context, unit string, port int) bool {
+	conn, err := (&net.Dialer{Timeout: dialLimit}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+
+	ignore.Err(conn.Close())
+
+	own, err := e.Run.Listens(ctx, unit, port)
+
+	return err == nil && !own
 }
 
 func (e *Engine) clearInterrupted(app *state.App) {
@@ -113,7 +177,7 @@ func (e *Engine) stopStrays(ctx context.Context, app state.App) { //nolint:gocri
 	}
 
 	for _, unit := range units {
-		if unit != app.Live.Unit {
+		if unit != app.Live.Unit && !e.drainingNow(unit) {
 			ignore.Err(e.Run.Stop(ctx, unit))
 		}
 	}
@@ -162,11 +226,10 @@ func (e *Engine) restart(ctx context.Context, app state.App) error { //nolint:go
 	}
 
 	app.Live = state.Instance{N: release.N, Port: port, Unit: c.unit}
-	if err := e.Store.SaveApp(&app, true); err != nil {
+	if _, err := e.record(&app, true); err != nil {
 		return fmt.Errorf("record: %w", err)
 	}
 
-	e.Router.Switch(app.Name, port)
 	e.Logf("%s: release %d started again", app.Name, release.N)
 
 	return nil
@@ -188,8 +251,9 @@ const (
 	growth     = 2
 )
 
-// Revive starts a live release again that is no longer running, with growing pauses between tries.
-// While it is down visitors get "not running", never the port of something else.
+// Revive looks after the live releases: it sends requests to those that serve and starts again those that
+// nothing else will start, with growing pauses between tries. While one is down visitors get "not running",
+// never the port of something else.
 func (e *Engine) Revive(ctx context.Context) {
 	ignore.Err(e.Store.EnsureReserve())
 
@@ -198,16 +262,48 @@ func (e *Engine) Revive(ctx context.Context) {
 		e.Logf("list apps: %v", err)
 	}
 
+	e.sweep(ctx, apps)
+
 	for i := range apps {
 		app := &apps[i]
-		if app.Live.N == 0 || e.Run.Active(ctx, app.Live.Unit) {
+
+		lost, err := e.route(ctx, app.Name)
+
+		switch {
+		case err != nil:
+			e.Logf("%s: %v", app.Name, err)
+		case lost:
+			e.reviveOne(ctx, app)
+		default:
 			e.forget(app.Name)
+		}
+	}
+}
+
+// sweep ends, once the process that this one took over from has left, what that one may have left running.
+func (e *Engine) sweep(ctx context.Context, apps []state.App) {
+	if e.swept || e.Heir == nil || e.Heir() {
+		return
+	}
+
+	done := true
+
+	for i := range apps {
+		end, err := e.begin(apps[i].Name, "clearing up")
+		if err != nil {
+			done = false
 
 			continue
 		}
 
-		e.reviveOne(ctx, app)
+		if app, err := e.Store.App(apps[i].Name); err == nil {
+			e.stopStrays(ctx, app)
+		}
+
+		end()
 	}
+
+	e.swept = done
 }
 
 func (e *Engine) forget(name string) {
@@ -225,9 +321,8 @@ func (e *Engine) reviveOne(ctx context.Context, app *state.App) {
 		return
 	}
 
-	e.Router.Switch(app.Name, 0)
-
-	if err := e.recoverApp(ctx, app.Name); err == nil && e.Run.Active(ctx, ignore.Val(e.Store.App(app.Name)).Live.Unit) {
+	err := e.recoverApp(ctx, app.Name)
+	if err == nil {
 		e.forget(app.Name)
 
 		return
@@ -243,7 +338,7 @@ func (e *Engine) reviveOne(ctx context.Context, app *state.App) {
 	wait.delay = min(wait.delay*growth, maxDelay)
 	wait.next = time.Now().Add(wait.delay)
 	e.retry[app.Name] = wait
-	e.Logf("%s: release %d is not running, the next try is in %s", app.Name, app.Live.N, wait.delay)
+	e.Logf("%s: release %d is not running, the next try is in %s: %v", app.Name, app.Live.N, wait.delay, err)
 }
 
 // Watch calls Revive until ctx ends.

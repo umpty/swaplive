@@ -50,11 +50,11 @@ Databases, several servers, containers, a web page, building for other platforms
 
 ## Budgets
 
-| Budget | Target | Measured by |
-|---|---|---|
-| Requests lost over 50 pushes under load | 0 | `tests/lab/run.sh first fifty` |
-| Going back | under 2 s | `tests/lab/run.sh first timing` |
-| Memory of the server process at rest | under 40 MB | `tests/lab/run.sh first timing` |
+| Budget | Target |
+|---|---|
+| Requests lost over 50 pushes under load | 0 |
+| Going back | under 2 s |
+| Memory of the server process at rest | under 40 MB |
 
 ## Entry points
 
@@ -70,9 +70,3 @@ Databases, several servers, containers, a web page, building for other platforms
 ## Deviations
 
 The blueprints ask for an OpenAPI document and a container image. The control protocol is internal and only spoken by the same program, so it has no OpenAPI document, and the program is its own install: there is no image because the task is to deploy without Docker.
-
-## Done
-
-- `make check` passes, and `tests/lab/run.sh` passes every scenario in a container with systemd.
-- The faults in the idea file each have a scenario that fails when the protection is removed.
-- The README was followed in a clean container.

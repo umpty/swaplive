@@ -132,7 +132,7 @@ func TestPushesUnderLoadLoseNoRequest(t *testing.T) { //nolint:cyclop // a test 
 				default:
 				}
 
-				if code, _ := w.get("shop.test", "/slow"); code == http.StatusOK {
+				if code, _ := w.get(shopHost, "/slow"); code == http.StatusOK {
 					served.Add(1)
 				} else {
 					failed.Add(1)
@@ -196,7 +196,7 @@ func TestBackWorksWhenTheLiveVersionIsBroken(t *testing.T) {
 	app := ignore.Val(w.store.App("shop"))
 	ignore.Err(w.run.Stop(context.Background(), app.Live.Unit))
 
-	if code, _ := w.get("shop.test", "/"); code == http.StatusOK {
+	if code, _ := w.get(shopHost, "/"); code == http.StatusOK {
 		t.Fatal("a stopped version still answers")
 	}
 

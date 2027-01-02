@@ -400,7 +400,7 @@ func checkPorts(options *Options, held []string, holder func(string) string) err
 			name = "another program"
 		}
 
-		return refuse("%s is in use by %s. swaplive does not take a port that another program has, and nothing was installed or enabled. Either let %s stay and run swaplive behind it (install with --http 127.0.0.1:8080 and send that server's traffic for the sites there), or stop it yourself and run install again",
+		return refuse("%s is in use by %s. swaplive does not take a port that another program has, and nothing was installed or enabled. Either let %s stay and run swaplive behind it (install with --http 127.0.0.1:8080 and send that server's traffic for the sites there; the applications are then told http, not https), or stop it yourself and run install again",
 			addr, name, name)
 	}
 

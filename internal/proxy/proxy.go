@@ -109,6 +109,26 @@ func (r *Router) Failures(name string) int64 {
 	return 0
 }
 
+// Port is where new requests of a site go, 0 when they go nowhere.
+func (r *Router) Port(name string) int {
+	r.mu.RLock()
+	site := r.sites[name]
+	r.mu.RUnlock()
+
+	if site == nil {
+		return 0
+	}
+
+	site.mu.RLock()
+	defer site.mu.RUnlock()
+
+	if site.cur == nil {
+		return 0
+	}
+
+	return site.cur.port
+}
+
 // Switch sends new requests to the release on port and returns the one that served until now. Port 0 clears the site.
 func (r *Router) Switch(name string, port int) *Target {
 	r.mu.RLock()

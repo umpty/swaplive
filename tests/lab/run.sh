@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds swaplive, starts one container with systemd, runs the named scenarios in it and removes it.
+# Never run it against a real server.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

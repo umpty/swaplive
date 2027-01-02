@@ -26,6 +26,11 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
+const (
+	shopHost = "shop.test"
+	sleeper  = "sleep 30"
+)
+
 type recorder struct {
 	mu      sync.Mutex
 	lines   []string
@@ -76,7 +81,7 @@ func newWorld(t *testing.T) *world {
 	})
 
 	w := &world{t: t, engine: engine, router: router, store: store, run: run}
-	w.addApp("shop", "shop.test")
+	w.addApp("shop", shopHost)
 
 	return w
 }
@@ -117,7 +122,7 @@ func (w *world) get(host, path string) (code int, body string) {
 func (w *world) serves(version string) {
 	w.t.Helper()
 
-	if code, body := w.get("shop.test", "/"); code != http.StatusOK || body != version {
+	if code, body := w.get(shopHost, "/"); code != http.StatusOK || body != version {
 		w.t.Fatalf("shop answers %d %q, want 200 %q", code, body, version)
 	}
 }

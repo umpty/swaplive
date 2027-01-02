@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/umpty/install/main/install.sh | sh 
 swaplive install --key /root/deploy.pub
 ```
 
-`--key` is a file on the server with the public key (one line) of whoever may push, for instance copied there with `scp ~/.ssh/id_ed25519.pub root@203.0.113.7:/root/deploy.pub`. `install` makes the user `ship`, the directories under `/var/lib/swaplive`, the units `swaplive.socket` and `swaplive.service`, and starts them. It never changes a user, file or unit that it did not make, and says so when one is in its way. If another program already holds port 80 or 443, `install` changes nothing, names that program and stops. Either run swaplive behind it (`--http 127.0.0.1:8080`, and let that server pass the sites to that address) or stop the other program yourself.
+`--key` is a file on the server with the public key (one line) of whoever may push, for instance copied there with `scp ~/.ssh/id_ed25519.pub root@203.0.113.7:/root/deploy.pub`. `install` makes the user `ship`, the directories under `/var/lib/swaplive`, the units `swaplive.socket` and `swaplive.service`, and starts them. It never changes a user, file or unit that it did not make, and says so when one is in its way. If another program already holds port 80 or 443, `install` changes nothing, names that program and stops. Either run swaplive behind it (`--http 127.0.0.1:8080`, and let that server pass the sites to that address) or stop the other program yourself. Behind another web server an application is told `http` and the address of that server, not that of the visitor, so one that insists on https redirects in circles there.
 
 Run `swaplive install --key ...` again to update. Everything chosen before (ports, certificate authority, user) is kept; `--no-https` turns https off. The new process takes over the open sockets of the old one, so a new visitor is answered by the new process at once. An update that comes while a push is running waits for it, and pushes are refused for that moment. If the new program does not come up, the old one goes on. The old process only finishes the connections that are running, for at most 30 seconds (`--drain SECONDS` sets it): after that a download or WebSocket on it is cut.
 
@@ -56,7 +56,7 @@ git remote add live ship@203.0.113.7:shop
 git push live main
 ```
 
-`start` has to listen on `127.0.0.1:$PORT` itself (in the process it starts or a child of it): an answer from any other program on that port does not count. `check` is a path that answers 2xx when the application is ready. Keys of `ship.toml`:
+`start` has to listen on `127.0.0.1:$PORT` itself (in the process it starts or a child of it): an answer from any other program on that port does not count. `check` is a path that answers 2xx when the application is ready. It is asked with the host name `127.0.0.1`, so an application with a list of allowed hosts has to allow that name. Keys of `ship.toml`:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -98,7 +98,7 @@ swaplive apps remove shop shop                # the name twice; a copy of the da
 swaplive apps remove shop shop delete-data    # and the data with it
 ```
 
-Only these words work over ssh; anything else is refused and no shell is started. The key that `install` was given may run all of these; a key added with `keys add --app NAME` runs them for that application only. Removing an application removes its keys. To change what a key may do, take its line out of `/var/lib/swaplive/ship/.ssh/authorized_keys` and add it again. adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
+Only these words work over ssh; anything else is refused and no shell is started. The key that `install` was given may run all of these; a key added with `keys add --app NAME` runs them for that application only. Removing an application removes its keys. To change what a key may do, take its line out of `/var/lib/swaplive/ship/.ssh/authorized_keys` and add it again. Adding and removing apps (`swaplive apps add`, `apps remove`) is done as root on the server only. Exit codes: 0 success, 1 failure, 2 wrong usage.
 
 ### Settings belong to a release
 
@@ -114,7 +114,7 @@ Only these words work over ssh; anything else is refused and no shell is started
   ```
 
 - `back` does not depend on the live version: it works when that one is broken. It tries the old release first and refuses when it does not come up.
-- When the disk is full, a push is refused ("the disk of the server is full") and `back` still works: it may free a reserve file of 1 MiB that `install` placed for this.
+- When the disk is full, a push is refused, the old version keeps serving and `back` still works: it may free a reserve file of 1 MiB that `install` placed for this.
 - After a reboot the live release is started again before anything else is done.
 
 ### What is checked, and when

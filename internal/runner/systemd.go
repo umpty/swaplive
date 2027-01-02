@@ -27,6 +27,9 @@ const (
 // ErrBuild says that a build or migration step failed.
 var ErrBuild = errors.New("step failed")
 
+// ErrState is returned when systemd gives no usable answer about a unit.
+var ErrState = errors.New("unit state unknown")
+
 // Systemd runs applications as transient units of systemd.
 type Systemd struct {
 	// Self is the program that starts a command with the settings of a release.
@@ -160,7 +163,26 @@ func (s Systemd) Active(ctx context.Context, unit string) bool {
 	return exec.CommandContext(ctx, s.tool("systemctl"), "is-active", "--quiet", unit+".service").Run() == nil //nolint:gosec // the command and its arguments are made by swaplive, not taken from a request
 }
 
-// Units lists the running units whose name starts with prefix.
+// State asks systemd what it does with a unit.
+func (s Systemd) State(ctx context.Context, unit string) (Condition, error) {
+	data, err := exec.CommandContext(ctx, s.tool("systemctl"), "show", "--property=ActiveState", "--value", unit+".service").Output() //nolint:gosec // the command and its arguments are made by swaplive, not taken from a request
+	if err != nil {
+		return 0, fmt.Errorf("systemctl show: %w", err)
+	}
+
+	switch answer := strings.TrimSpace(string(data)); answer {
+	case "active", "reloading", "refreshing":
+		return Up, nil
+	case "activating", "deactivating":
+		return Coming, nil
+	case "inactive", "failed":
+		return Gone, nil
+	default:
+		return 0, fmt.Errorf("%w: %q is not a state of a unit", ErrState, answer)
+	}
+}
+
+// Units lists known units that start with prefix.
 func (s Systemd) Units(ctx context.Context, prefix string) ([]string, error) {
 	data, err := exec.CommandContext(ctx, s.tool("systemctl"), "list-units", "--plain", "--no-legend", "--no-pager", "--all", prefix+"*.service").Output() //nolint:gosec // the command and its arguments are made by swaplive, not taken from a request
 	if err != nil {

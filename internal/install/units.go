@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -167,6 +168,13 @@ func canHandOver(ctx context.Context) bool {
 }
 
 // handOver asks the running server to start the new program on its sockets, and waits until it has done so.
+// takenOver reports whether systemd names another process than before. No answer is not another process.
+func takenOver(before, now string) bool {
+	pid, err := strconv.Atoi(now)
+
+	return err == nil && pid > 0 && now != before
+}
+
 func handOver(ctx context.Context, out io.Writer) error {
 	before := property(ctx, "MainPID")
 	if err := execute(ctx, "systemctl", "kill", "--kill-whom=main", "--signal=SIGUSR2", serviceName); err != nil {
@@ -180,10 +188,10 @@ func handOver(ctx context.Context, out io.Writer) error {
 		if !told && time.Since(started) > quickHandover {
 			told = true
 
-			text.Println(out, "waiting: a push or another change is running, the update starts when it is done")
+			text.Println(out, "waiting for the new program to take over; a push or another change that is running is finished first")
 		}
 
-		if now := property(ctx, "MainPID"); now != before && now != "0" {
+		if takenOver(before, property(ctx, "MainPID")) {
 			return nil
 		}
 

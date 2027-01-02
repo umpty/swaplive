@@ -248,7 +248,8 @@ func (c *change) switchTo(port int, emergency bool) error { //nolint:revive // i
 		fresh.LastPush = state.Push{Rev: c.rel.Rev, Release: c.rel.N}
 	}
 
-	if err := c.e.Store.SaveApp(&fresh, emergency); err != nil {
+	old, err := c.e.record(&fresh, emergency)
+	if err != nil {
 		return fmt.Errorf("record the switch: %w", err)
 	}
 
@@ -262,7 +263,6 @@ func (c *change) switchTo(port int, emergency bool) error { //nolint:revive // i
 		ignore.Err(c.e.Store.SaveRelease(c.app.Name, &old))
 	}
 
-	old := c.e.Router.Switch(c.app.Name, port)
 	failed := c.e.Router.Failures(c.app.Name) - c.before
 	c.unit = ""
 
@@ -275,6 +275,40 @@ func (c *change) switchTo(port int, emergency bool) error { //nolint:revive // i
 	}
 
 	return nil
+}
+
+// record makes the live release of app the recorded one and sends requests to it, in one step for whoever watches.
+func (e *Engine) record(app *state.App, emergency bool) (*proxy.Target, error) {
+	e.routing.Lock()
+	defer e.routing.Unlock()
+
+	if err := e.Store.SaveApp(app, emergency); err != nil {
+		return nil, err //nolint:wrapcheck // the caller says what was being recorded
+	}
+
+	return e.Router.Switch(app.Name, app.Live.Port), nil
+}
+
+// startDraining keeps an old unit from being taken for a left over while it finishes.
+func (e *Engine) startDraining(unit string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	e.draining[unit] = true
+}
+
+func (e *Engine) stopDraining(unit string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	delete(e.draining, unit)
+}
+
+func (e *Engine) drainingNow(unit string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return e.draining[unit]
 }
 
 func (c *change) advice(previous int) string {
@@ -293,7 +327,10 @@ func (c *change) retire(old *proxy.Target, previous state.Instance) {
 	limit := time.Duration(c.cfg.Drain) * secondsPerStep
 	e := c.e
 
+	e.startDraining(previous.Unit)
 	e.drains.Go(func() {
+		defer e.stopDraining(previous.Unit)
+
 		if !old.Drain(context.Background(), limit) {
 			e.Logf("%s: requests were still running after %d s, the old release was stopped", c.app.Name, int(limit.Seconds()))
 		}

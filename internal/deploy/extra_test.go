@@ -141,7 +141,7 @@ func TestReconcileStopsStraysAndFixesStatuses(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	stray := runner.Job{Unit: "swaplive-shop.99-1", Dir: dir, Command: "sleep 30"}
+	stray := runner.Job{Unit: "swaplive-shop.99-1", Dir: dir, Command: sleeper}
 
 	if err := w.run.Start(context.Background(), stray); err != nil {
 		t.Fatal(err)

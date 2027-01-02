@@ -41,14 +41,20 @@ type Engine struct {
 	Logf   func(format string, args ...any)
 	// Port picks the port a release is to listen on. Nil asks the system for a free one.
 	Port func() (int, error)
-	// Heir says that this process took over from another one that may still be finishing old releases.
-	Heir bool
+	// Heir reports whether the process that this one took over from is still there, finishing old releases.
+	// Nil means that there was none.
+	Heir func() bool
 
-	mu      sync.Mutex
-	busy    map[string]job
-	drains  sync.WaitGroup
-	closing bool
-	retry   map[string]*backoff
+	mu sync.Mutex
+	// routing is held while the live release of an app and where its requests go are read or changed together.
+	routing sync.Mutex
+	// draining are the old units that this process still lets finish.
+	draining map[string]bool
+	swept    bool
+	busy     map[string]job
+	drains   sync.WaitGroup
+	closing  bool
+	retry    map[string]*backoff
 }
 
 // Reporter receives the lines a person sees and decides whether the switch may go on.
@@ -271,7 +277,7 @@ const defaultKeep = 5
 
 // New returns an engine. Keep is how many finished releases stay on disk.
 func New(store *state.Store, run runner.Runner, router *proxy.Router, self string) *Engine {
-	return &Engine{Store: store, Run: run, Router: router, Keep: defaultKeep, Self: self, Ship: Ship{UID: -1, GID: -1}, Logf: func(string, ...any) {}, busy: map[string]job{}, retry: map[string]*backoff{}}
+	return &Engine{Store: store, Run: run, Router: router, Keep: defaultKeep, Self: self, Ship: Ship{UID: -1, GID: -1}, Logf: func(string, ...any) {}, busy: map[string]job{}, retry: map[string]*backoff{}, draining: map[string]bool{}}
 }
 
 // Wait returns when the old releases that are draining have stopped.

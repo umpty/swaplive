@@ -199,6 +199,15 @@ func (l *Local) Active(_ context.Context, unit string) bool {
 	}
 }
 
+// State reports a unit as up or gone: nothing here starts a process again.
+func (l *Local) State(ctx context.Context, unit string) (runner.Condition, error) {
+	if l.Active(ctx, unit) {
+		return runner.Up, nil
+	}
+
+	return runner.Gone, nil
+}
+
 // Units lists known units that start with prefix.
 func (l *Local) Units(_ context.Context, prefix string) ([]string, error) {
 	l.mu.Lock()

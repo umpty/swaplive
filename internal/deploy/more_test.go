@@ -65,7 +65,7 @@ func TestSettingsMakeAReleaseAndGoBackWithTheCode(t *testing.T) { //nolint:cyclo
 		t.Fatalf("set: %v\n%s", err, rep.text())
 	}
 
-	if _, body := w.get("shop.test", "/env?name=DB_PASSWORD"); body != secret {
+	if _, body := w.get(shopHost, "/env?name=DB_PASSWORD"); body != secret {
 		t.Errorf("the app sees %q", body)
 	}
 
@@ -83,7 +83,7 @@ func TestSettingsMakeAReleaseAndGoBackWithTheCode(t *testing.T) { //nolint:cyclo
 		t.Fatalf("back: %v", err)
 	}
 
-	if _, body := w.get("shop.test", "/env?name=DB_PASSWORD"); body != "" {
+	if _, body := w.get(shopHost, "/env?name=DB_PASSWORD"); body != "" {
 		t.Errorf("going back kept the new settings: %q", body)
 	}
 
@@ -180,7 +180,7 @@ func TestSettingsBeforeTheFirstPushWait(t *testing.T) {
 		t.Fatalf("push: %v", err)
 	}
 
-	if _, body := w.get("shop.test", "/env?name=EARLY"); body != value {
+	if _, body := w.get(shopHost, "/env?name=EARLY"); body != value {
 		t.Errorf("the first release does not have the setting: %q", body)
 	}
 }
@@ -225,7 +225,7 @@ func TestAttachSendsRequestsToARunningRelease(t *testing.T) {
 
 	w.router.Switch("shop", 0)
 
-	if code, _ := w.get("shop.test", "/"); code != 503 {
+	if code, _ := w.get(shopHost, "/"); code != 503 {
 		t.Fatalf("a site without a release answers %d", code)
 	}
 
@@ -243,7 +243,7 @@ func TestAppsAreAddedAndRemovedOnlyWhenTheyAreOurs(t *testing.T) { //nolint:cycl
 		t.Error("an app was added twice")
 	}
 
-	if err := w.engine.AddApp(ctx, "two", []string{"shop.test"}, "", &recorder{}); err == nil || !strings.Contains(err.Error(), "belongs to shop") {
+	if err := w.engine.AddApp(ctx, "two", []string{shopHost}, "", &recorder{}); err == nil || !strings.Contains(err.Error(), "belongs to shop") {
 		t.Errorf("a domain was taken twice: %v", err)
 	}
 
