@@ -66,6 +66,18 @@ func RunWith(ctx context.Context, config *Config, run runner.Runner, logf func(s
 	return Serve(ctx, config, listeners, run, logf)
 }
 
+// predecessor reports whether the process that handed over to this one is still there. A server that the system
+// started has none.
+func predecessor(listeners Listeners) func() bool {
+	if listeners.ready == nil {
+		return nil
+	}
+
+	old := os.Getppid()
+
+	return func() bool { return os.Getppid() == old }
+}
+
 // Serve runs the server on listeners with a runner.
 func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.Runner, logf func(string, ...any)) error {
 	update := make(chan os.Signal, 1)
@@ -81,7 +93,7 @@ func Serve(ctx context.Context, config *Config, listeners Listeners, run runner.
 	router := proxy.NewRouter()
 	engine := deploy.New(store, run, router, config.Bin)
 	engine.Logf = logf
-	engine.Heir = listeners.ready != nil
+	engine.Heir = predecessor(listeners)
 	engine.Ship = deploy.Ship{UID: -1, GID: -1, Socket: config.Socket}
 
 	if account, err := user.Lookup(config.ShipUser); err == nil {

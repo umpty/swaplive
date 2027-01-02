@@ -232,3 +232,23 @@ func TestAUserThatSwapliveDidNotMakeIsNotDropped(t *testing.T) {
 		t.Errorf("a user of somebody else was removed: %v\n%s", err, s.logged(t))
 	}
 }
+
+func TestTheStateOfAUnitIsWhatSystemdSays(t *testing.T) {
+	t.Parallel()
+
+	for answer, want := range map[string]runner.Condition{
+		"active": runner.Up, "reloading": runner.Up, "activating": runner.Coming, "deactivating": runner.Coming,
+		"inactive": runner.Gone, "failed": runner.Gone,
+	} {
+		got, err := newStubs(t, map[string]string{toolCtl: "echo " + answer}).run.State(context.Background(), "swaplive-shop.3")
+		if err != nil || got != want {
+			t.Errorf("%s: %v %v, want %v", answer, got, err, want)
+		}
+	}
+
+	for name, body := range map[string]string{"no answer": exitZero, "an odd one": "echo odd", "a failure": "exit 1"} {
+		if got, err := newStubs(t, map[string]string{toolCtl: body}).run.State(context.Background(), "swaplive-shop.3"); err == nil {
+			t.Errorf("%s was taken for %v", name, got)
+		}
+	}
+}

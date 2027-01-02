@@ -71,3 +71,5 @@ func RemoveAllOfRoot(root string, config *server.Config, deleteData bool, out io
 }
 
 func CheckSocketFor(o *Options, old *server.Config) error { return checkSocket(o, old) }
+
+func HasTakenOver(before, now string) bool { return takenOver(before, now) }

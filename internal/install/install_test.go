@@ -482,3 +482,13 @@ func TestTheDataOfAnAppIsMovedAndNothingIsSaidOfAnAppWithoutData(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyAnotherProcessNumberMeansTheNewProgramTookOver(t *testing.T) {
+	t.Parallel()
+
+	for now, want := range map[string]bool{"412": true, "411": false, "0": false, "": false, "[not set]": false, "-1": false} {
+		if got := install.HasTakenOver("411", now); got != want {
+			t.Errorf("after 411 the answer %q counts as %v, want %v", now, got, want)
+		}
+	}
+}

@@ -16,6 +16,10 @@ absent() { ! grep -q -- "$2" <<<"$1"; }
 say() { curl -s --max-time 5 -H "Host: $1" "http://127.0.0.1${2:-/}"; }
 live_units() { systemctl list-units --plain --no-legend --state=active "swaplive-$1.*" | wc -l; }
 settle() { sleep "${1:-14}"; }
+# Every unit of an app that systemd knows, also one that it waits to start again.
+units_of() { systemctl list-units --plain --no-legend --all "swaplive-$1.*.service" | awk '{print $1}'; }
+one_unit() { [ "$(units_of "$1" | wc -l)" -eq 1 ] || { units_of "$1"; return 1; }; }
+shop_answers() { for _ in $(seq 1 "$2"); do [ "$(say shop.test)" = "$1" ] && return 0; sleep 1; done; $SL apps; units_of shop; return 1; }
 
 newrepo() { # name
   rm -rf "$WORK/$1"; cp -r /root/app "$WORK/$1"; cd "$WORK/$1" || exit 1
@@ -387,6 +391,37 @@ s_lost() {
   unit=$(systemctl list-units --plain --no-legend --state=active 'swaplive-shop.*' | awk '{print $1}' | head -1)
   systemctl kill --signal=KILL "$unit"; sleep 8
   check "a killed application is started again" test "$(say shop.test)" = l1
+  check "and one unit of it runs" one_unit shop
+}
+
+s_crash() {
+  cd "$WORK/shop" || exit 1
+  commit c1; push
+  local unit port n mode
+  unit=$(units_of shop | head -1); n=${unit#swaplive-shop.}; n=${n%-*}
+  mode=/var/lib/swaplive/apps/shop/releases/$n/src/mode.txt
+  # systemd waits longer after every crash, so the server also looks while nothing runs.
+  for i in 1 2 3 4; do
+    systemctl kill --signal=KILL "$unit"; sleep 1
+    check "crash $i: the site answers again" shop_answers c1 90
+    sleep 7
+    check "crash $i: one unit runs" one_unit shop
+  done
+  # Something that the application needs is away for a while.
+  for away in 8 15 21; do
+    echo exit > "$mode"; systemctl kill --signal=KILL "$(units_of shop | head -1)"; sleep "$away"; echo ok > "$mode"
+    check "away for $away s: the site answers again" shop_answers c1 90
+    sleep 7
+    check "away for $away s: one unit runs" one_unit shop
+  done
+  unit=$(units_of shop | head -1); port=${unit##*-}; port=${port%.service}
+  systemctl kill --signal=KILL "$unit"
+  python3 -m http.server "$port" --bind 127.0.0.1 --directory "$WORK" > /dev/null 2>&1 &
+  local squatter=$!
+  check "another program took the port: the site answers again" shop_answers c1 60
+  check "on another port" test "$(units_of shop | head -1)" != "$unit"
+  check "with one unit" one_unit shop
+  kill $squatter
 }
 
 s_migration() {
