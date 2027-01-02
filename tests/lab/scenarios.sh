@@ -324,7 +324,7 @@ s_readme() {
   swaplive install --key /root/deploy.pub; check "README: install" test $? -eq 0
   swaplive apps add shop shop.example.com; check "README: apps add" test $? -eq 0
   mkdir -p "$WORK/shop" && cd "$WORK/shop" || exit 1
-  sed '1,2d' /root/app/app.go > main.go; printf 'module shop\n\ngo 1.20\n' > go.mod
+  sed '1,2d' /root/app/app.go > main.go; printf 'module shop\n\ngo 1.24\n' > go.mod
   printf 'v1\n' > version.txt; printf 'ok\n' > mode.txt
   printf 'build = "go build -o app ."\nstart = "./app"\ncheck = "/health"\n' > ship.toml
   git init -q && git add -A && git commit -qm "Add coupons" && git remote add live "ship@$ip:shop"
