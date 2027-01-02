@@ -55,7 +55,6 @@ type ChownFunc func(path string, uid, gid int) error
 type Push struct {
 	Rev     string `json:"rev"`
 	Release int    `json:"release"`
-	Seen    bool   `json:"seen"`
 }
 
 // Instance is a running release.
@@ -494,4 +493,23 @@ func (s *Store) SeenSecrets(app string) []string {
 	ignore.Err(readJSON(filepath.Join(s.AppDir(app), "seen.json"), &seen))
 
 	return seen
+}
+
+// The release that the pusher saw through lies in a file of its own: writing it never touches the state of the app.
+const seenPush = "pushed.json"
+
+// MarkSeen notes that the person who pushed release n saw the push to its end.
+func (s *Store) MarkSeen(app string, n int) error {
+	return s.writeJSON(filepath.Join(s.AppDir(app), seenPush), n, filePerm, false)
+}
+
+// SeenPush is the newest release whose push was seen to its end, 0 when there is none.
+func (s *Store) SeenPush(app string) int {
+	var n int
+
+	if err := readJSON(filepath.Join(s.AppDir(app), seenPush), &n); err != nil {
+		return 0
+	}
+
+	return n
 }

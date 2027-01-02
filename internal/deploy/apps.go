@@ -265,6 +265,10 @@ func (e *Engine) ListApps() (string, error) {
 
 		text.Printf(&b, "%-24s  %-24s  %s\n", app.Name, live, strings.Join(app.Domains, ","))
 		e.certLines(&b, app)
+
+		if app.LastPush.Rev != "" && !e.seen(app) {
+			text.Printf(&b, "  %s", e.pushNote(app))
+		}
 	}
 
 	if damaged != nil {

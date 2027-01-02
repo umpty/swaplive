@@ -80,6 +80,8 @@ type change struct {
 	before   int64
 	started  time.Time
 	unit     string
+	// pushed says that this change is a push.
+	pushed bool
 }
 
 func (e *Engine) begin(app, what string) (func(), error) {

@@ -1,6 +1,7 @@
 package control_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -24,6 +25,7 @@ import (
 const revA = "aaaaaaa"
 
 const (
+	subList  = "list"
 	shopApp  = "shop"
 	shopHost = "shop.test"
 )
@@ -127,7 +129,7 @@ func TestEveryCommandWorksOverTheSocket(t *testing.T) { //nolint:cyclop // a tes
 		t.Fatalf("add: %d %s", code, stderr)
 	}
 
-	code, stdout, _ := r.call(t, control.Request{Cmd: control.CmdApps, Sub: "list"}, nil)
+	code, stdout, _ := r.call(t, control.Request{Cmd: control.CmdApps, Sub: subList}, nil)
 	if code != 0 || !strings.Contains(stdout, shopApp) {
 		t.Errorf("list: %d %q", code, stdout)
 	}
@@ -161,7 +163,7 @@ func TestEveryCommandWorksOverTheSocket(t *testing.T) { //nolint:cyclop // a tes
 		t.Fatalf("env set: %d %s", code, stderr)
 	}
 
-	if _, stdout, _ := r.call(t, control.Request{Cmd: control.CmdEnv, App: shopApp, Sub: "list"}, nil); stdout != "TOKEN\n" {
+	if _, stdout, _ := r.call(t, control.Request{Cmd: control.CmdEnv, App: shopApp, Sub: subList}, nil); stdout != "TOKEN\n" {
 		t.Errorf("env list: %q", stdout)
 	}
 
@@ -354,7 +356,7 @@ func TestAPusherWhoIsGoneDoesNotGiveTheGo(t *testing.T) {
 
 	request := control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "bbbbbbb", Tar: true}
 
-	code, err := control.CallConfirm(r.socket, request, bytes.NewReader(runnertest.Commit("v2", "ok")), io.Discard, &stderr, func() bool { return false })
+	code, err := control.CallPush(r.socket, request, bytes.NewReader(runnertest.Commit("v2", "ok")), io.Discard, &stderr, control.Pusher{Go: func() bool { return false }})
 	if err != nil || code != 1 || !strings.Contains(stderr.String(), "connection was cut") {
 		t.Fatalf("code %d, err %v, stderr %q", code, err, stderr.String())
 	}
@@ -364,33 +366,74 @@ func TestAPusherWhoIsGoneDoesNotGiveTheGo(t *testing.T) {
 	}
 }
 
-func TestAPushThatWasNotSeenToItsEndIsSaidSo(t *testing.T) {
+func TestAPushThatWasNotSeenToItsEndIsSaidSo(t *testing.T) { //nolint:cyclop // a test that walks one flow step by step
 	t.Parallel()
 
 	r := start(t)
 	r.call(t, control.Request{Cmd: control.CmdApps, Sub: subAdd, App: shopApp, Domains: []string{shopHost}}, nil)
 	r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: revA}, runnertest.Commit("v1", "ok"))
 
-	if _, stdout, _ := r.call(t, control.Request{Cmd: control.CmdStatus, App: shopApp}, nil); !strings.Contains(stdout, "seen to its end") || strings.Contains(stdout, "not seen") {
-		t.Errorf("status after a push that was seen: %q", stdout)
+	status := func() string {
+		_, stdout, _ := r.call(t, control.Request{Cmd: control.CmdStatus, App: shopApp}, nil)
+
+		return stdout
 	}
 
-	app := ignore.Val(r.store.App(shopApp))
-	app.LastPush = state.Push{Rev: "bbbbbbb", Release: app.Live.N, Seen: false}
-	ignore.Err(r.store.SaveApp(&app, false))
-
-	_, stdout, _ := r.call(t, control.Request{Cmd: control.CmdStatus, App: shopApp}, nil)
-	if !strings.Contains(stdout, "not seen to its end") || !strings.Contains(stdout, "bbbbbbb") {
-		t.Errorf("status after a push whose pusher left: %q", stdout)
+	if got := status(); !strings.Contains(got, "seen to its end") || strings.Contains(got, "not seen") {
+		t.Errorf("status after a push that was seen: %q", got)
 	}
 
-	_, stdout, _ = r.call(t, control.Request{Cmd: control.CmdReleases, App: shopApp}, nil)
-	if !strings.Contains(stdout, "not seen to its end") {
-		t.Errorf("releases says nothing: %q", stdout)
+	// A pusher that gives its go, receives every line and is gone before it can say that it saw them.
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", r.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	archive := runnertest.Commit("v2", "ok")
+	_ = ignore.Val(conn.Write([]byte(`{"cmd":"deploy","app":"shop","rev":"bbbbbbb","tar":true}` + "\n")))
+	_ = ignore.Val(conn.Write([]byte{0, 0, byte(len(archive) >> 8), byte(len(archive))})) //nolint:gosec // a small archive of the test
+	_ = ignore.Val(conn.Write(archive))
+	_ = ignore.Val(conn.Write([]byte{0, 0, 0, 0}))
+
+	reader := bufio.NewReader(conn)
+
+	for {
+		line, readErr := reader.ReadString('\n')
+		if readErr != nil {
+			t.Fatalf("read: %v", readErr)
+		}
+
+		if strings.Contains(line, `"t":"ready"`) {
+			_ = ignore.Val(conn.Write([]byte(`{"go":true}` + "\n")))
+		}
+
+		if strings.Contains(line, `"t":"done"`) {
+			break
+		}
+	}
+
+	ignore.Err(conn.Close())
+	time.Sleep(500 * time.Millisecond)
+
+	if got := status(); !strings.Contains(got, "not seen to its end") || !strings.Contains(got, "bbbbbbb") {
+		t.Errorf("status after a push whose pusher left: %q", got)
+	}
+
+	_, releases, _ := r.call(t, control.Request{Cmd: control.CmdReleases, App: shopApp}, nil)
+	_, apps, _ := r.call(t, control.Request{Cmd: control.CmdApps, Sub: subList}, nil)
+
+	for what, got := range map[string]string{"releases": releases, "apps list": apps} {
+		if !strings.Contains(got, "not seen to its end") {
+			t.Errorf("%s says nothing: %q", what, got)
+		}
 	}
 
 	_, _, stderr := r.call(t, control.Request{Cmd: control.CmdDeploy, App: shopApp, Rev: "ccccccc"}, runnertest.Commit("v3", "ok"))
-	if !strings.Contains(stderr, "last push") || !strings.Contains(stderr, "not seen to its end") {
+	if !strings.Contains(stderr, "not seen to its end") {
 		t.Errorf("the next push does not say it: %q", stderr)
+	}
+
+	if got := status(); strings.Contains(got, "not seen") {
+		t.Errorf("after a push that was seen: %q", got)
 	}
 }
