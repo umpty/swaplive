@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/umpty/swaplive/internal/ignore"
+	"github.com/umpty/swaplive/internal/runner"
 	"github.com/umpty/swaplive/internal/server"
 	"github.com/umpty/swaplive/internal/state"
 )
@@ -120,7 +121,7 @@ func Run(ctx context.Context, options *Options) error {
 		return err
 	}
 
-	owner, err := shipUser(ctx, options)
+	owner, err := shipUser(ctx, options, user.Lookup)
 	if err != nil {
 		return err
 	}
@@ -175,16 +176,39 @@ func claimRoot(options *Options) error {
 	return nil
 }
 
+// checkSocket refuses a control socket path where something is already, unless it is the one of the installation before.
+func checkSocket(options *Options, old *server.Config) error {
+	if old != nil && old.Socket == options.Socket {
+		return nil
+	}
+
+	if _, err := os.Lstat(options.Socket); err == nil {
+		return refuse("%s is there already and swaplive did not place it. Choose another path with --socket", options.Socket)
+	}
+
+	return nil
+}
+
+// checkUser refuses a user that is there and that swaplive did not make.
+func checkUser(name string, lookup func(string) (*user.User, error)) error {
+	found, err := lookup(name)
+	if err == nil && found.Name != runner.UserMark {
+		return refuse("the user %s exists and swaplive did not make it. Choose another with --user", name)
+	}
+
+	return nil
+}
+
 type account struct {
 	uid, gid int
 }
 
-func shipUser(ctx context.Context, options *Options) (account, error) {
-	if found, err := user.Lookup(options.ShipUser); err == nil {
-		if _, ours := server.LoadConfig(options.Root); ours != nil {
-			return account{}, refuse("the user %s exists and swaplive did not make it. Choose another with --user", options.ShipUser)
-		}
+func shipUser(ctx context.Context, options *Options, lookup func(string) (*user.User, error)) (account, error) {
+	if err := checkUser(options.ShipUser, lookup); err != nil {
+		return account{}, err
+	}
 
+	if found, err := lookup(options.ShipUser); err == nil {
 		uid := ignore.Val(strconv.Atoi(found.Uid))
 		gid := ignore.Val(strconv.Atoi(found.Gid))
 
@@ -192,11 +216,11 @@ func shipUser(ctx context.Context, options *Options) (account, error) {
 	}
 
 	home := filepath.Join(options.Root, "ship")
-	if err := execute(ctx, "useradd", "--system", "--user-group", "--no-create-home", "--home-dir", home, "--shell", "/bin/sh", "--password", "*", options.ShipUser); err != nil {
+	if err := execute(ctx, "useradd", "--system", "--user-group", "--no-create-home", "--home-dir", home, "--shell", "/bin/sh", "--password", "*", "--comment", runner.UserMark, options.ShipUser); err != nil {
 		return account{}, err
 	}
 
-	found, err := user.Lookup(options.ShipUser)
+	found, err := lookup(options.ShipUser)
 	if err != nil {
 		return account{}, fmt.Errorf("look up %s: %w", options.ShipUser, err)
 	}
@@ -270,9 +294,9 @@ func placeProgram(options *Options) error {
 		return fmt.Errorf("read %s: %w", self, err)
 	}
 
-	temp := options.Bin + ".new"
-	if err := os.WriteFile(temp, data, modeProgram); err != nil { //nolint:gosec // a program has to be executable
-		return fmt.Errorf("write %s: %w", temp, err)
+	temp, err := writeProgram(filepath.Dir(options.Bin), data)
+	if err != nil {
+		return err
 	}
 
 	if err := os.Rename(temp, options.Bin); err != nil {
@@ -403,7 +427,10 @@ func portHolder(addr string) string {
 
 // prepare reads the earlier installation and looks at everything that can be looked at before the first change.
 func prepare(ctx context.Context, options *Options) error {
-	var held []string
+	var (
+		held    []string
+		earlier *server.Config
+	)
 
 	if options.Root == "" {
 		options.Root = server.DefaultRoot
@@ -411,6 +438,7 @@ func prepare(ctx context.Context, options *Options) error {
 
 	if old, err := server.LoadConfig(options.Root); err == nil {
 		options.Inherit(&old)
+		earlier = &old
 
 		if activeSocket(ctx) {
 			held = []string{old.HTTP, old.HTTPS}
@@ -431,5 +459,34 @@ func prepare(ctx context.Context, options *Options) error {
 		return err
 	}
 
-	return nil
+	if err := checkSocket(options, earlier); err != nil {
+		return err
+	}
+
+	return checkUser(options.ShipUser, user.Lookup)
+}
+
+// writeProgram writes the program under a new name, so that no file that is there already is written over.
+func writeProgram(dir string, data []byte) (string, error) {
+	file, err := os.CreateTemp(dir, ".swaplive-*")
+	if err != nil {
+		return "", fmt.Errorf("write the program: %w", err)
+	}
+
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Chmod(modeProgram)
+	}
+
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+
+	if err != nil {
+		ignore.Err(os.Remove(file.Name()))
+
+		return "", fmt.Errorf("write the program: %w", err)
+	}
+
+	return file.Name(), nil
 }

@@ -25,7 +25,8 @@ const (
 )
 
 const (
-	marker     = ".swaplive"
+	// Marker is the file that says that swaplive placed a directory.
+	Marker     = ".swaplive"
 	maxName    = 24
 	appFile    = "app.json"
 	metaFile   = "meta.json"
@@ -188,7 +189,7 @@ func (s *Store) AddApp(app *App) error {
 }
 
 func (s *Store) populate(app *App) error {
-	if err := os.WriteFile(filepath.Join(s.AppDir(app.Name), marker), nil, filePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(s.AppDir(app.Name), Marker), nil, filePerm); err != nil {
 		return fmt.Errorf("mark %s: %w", app.Name, err)
 	}
 
@@ -289,9 +290,9 @@ func (s *Store) SaveApp(app *App, emergency bool) error {
 	return s.writeJSON(filepath.Join(s.AppDir(app.Name), appFile), app, filePerm, emergency)
 }
 
-// RemoveApp deletes what swaplive placed for an app. Nothing is removed unless the marker is there.
+// RemoveApp deletes what swaplive placed for an app. Nothing is removed unless the Marker is there.
 func (s *Store) RemoveApp(name string) error {
-	if _, err := os.Stat(filepath.Join(s.AppDir(name), marker)); err != nil {
+	if _, err := os.Stat(filepath.Join(s.AppDir(name), Marker)); err != nil {
 		return fmt.Errorf("%w: %s", ErrNotOurs, s.AppDir(name))
 	}
 
@@ -339,7 +340,7 @@ func (s *Store) NewRelease(app string, release *Release) error {
 		return err
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, marker), nil, filePerm); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, Marker), nil, filePerm); err != nil {
 		return fmt.Errorf("mark release %d: %w", release.N, err)
 	}
 
@@ -407,7 +408,7 @@ func (s *Store) RemoveRelease(app string, n int) error {
 		return fmt.Errorf("%w: release %d", ErrNoRel, n)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, marker)); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, Marker)); err != nil {
 		return fmt.Errorf("%w: %s", ErrNotOurs, dir)
 	}
 

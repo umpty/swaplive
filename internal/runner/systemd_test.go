@@ -46,7 +46,7 @@ func newStubs(t *testing.T, scripts map[string]string) *stubs {
 	log := filepath.Join(dir, "log")
 	defaults := map[string]string{
 		toolRun: exitZero, "systemctl": exitZero, "journalctl": "echo line1; echo line2", "id": "echo 123",
-		"useradd": exitZero, "userdel": exitZero,
+		"useradd": exitZero, "userdel": exitZero, "getent": "echo 'sl-shop:x:1:1:placed by swaplive:/h:/bin/false'",
 	}
 
 	maps.Copy(defaults, scripts)
@@ -205,7 +205,7 @@ func TestAddUserNeverTakesAnExistingName(t *testing.T) {
 		t.Errorf("AddUser = %+v, %v", ident, err)
 	}
 
-	if got := free.logged(t); !strings.Contains(got, "useradd --system --user-group --no-create-home --home-dir /home --shell /usr/sbin/nologin sl-shop") {
+	if got := free.logged(t); !strings.Contains(got, "useradd --system --user-group --no-create-home --home-dir /home --shell /usr/sbin/nologin --comment placed by swaplive sl-shop") {
 		t.Errorf("useradd call:\n%s", got)
 	}
 }
@@ -219,5 +219,14 @@ func TestSystemdWithoutAToolSaysNotActive(t *testing.T) {
 
 	if (runner.Systemd{}).Active(context.Background(), "swaplive-surely-not-there-9f3") {
 		t.Error("a unit that does not exist is active")
+	}
+}
+
+func TestAUserThatSwapliveDidNotMakeIsNotDropped(t *testing.T) {
+	t.Parallel()
+
+	s := newStubs(t, map[string]string{"getent": "echo sl-shop:x:1:1:A person:/home/x:/bin/sh"})
+	if err := s.run.DropUser(context.Background(), "sl-shop"); err == nil || strings.Contains(s.logged(t), "userdel") {
+		t.Errorf("a user of somebody else was removed: %v\n%s", err, s.logged(t))
 	}
 }

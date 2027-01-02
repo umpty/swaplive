@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	stopTimeout = 40 * time.Second
-	shortRun    = 20 * time.Second
-	exitKilled  = 137
-	fieldsInRow = 2
+	stopTimeout  = 40 * time.Second
+	shortRun     = 20 * time.Second
+	exitKilled   = 137
+	fieldsInRow  = 2
+	commentField = 4
 )
 
 // ErrBuild says that a build or migration step failed.
@@ -192,7 +193,7 @@ func (s Systemd) AddUser(ctx context.Context, name, home string) (Ident, error) 
 		return Ident{}, fmt.Errorf("%w: user %s exists and swaplive did not make it", ErrBuild, name)
 	}
 
-	if err := output(ctx, s.tool("useradd"), "--system", "--user-group", "--no-create-home", "--home-dir", home, "--shell", "/usr/sbin/nologin", name); err != nil {
+	if err := output(ctx, s.tool("useradd"), "--system", "--user-group", "--no-create-home", "--home-dir", home, "--shell", "/usr/sbin/nologin", "--comment", UserMark, name); err != nil {
 		return Ident{}, err
 	}
 
@@ -220,8 +221,17 @@ func idOf(ctx context.Context, tool, flag, name string) (int, error) {
 	return number, nil
 }
 
-// DropUser removes a user that AddUser made.
+// DropUser removes a user that AddUser made. A user without the mark is left alone.
 func (s Systemd) DropUser(ctx context.Context, name string) error {
+	entry, err := exec.CommandContext(ctx, s.tool("getent"), "passwd", name).Output() //nolint:gosec // the command and its arguments are made by swaplive, not taken from a request
+	if err != nil {
+		return fmt.Errorf("look up %s: %w", name, err)
+	}
+
+	if fields := strings.Split(strings.TrimSpace(string(entry)), ":"); len(fields) <= commentField || fields[commentField] != UserMark {
+		return fmt.Errorf("%w: user %s was not made by swaplive and is left alone", ErrBuild, name)
+	}
+
 	return output(ctx, s.tool("userdel"), name)
 }
 
